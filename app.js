@@ -1,0 +1,1107 @@
+/* Workout Tracker: single-file app, no build step. */
+(function () {
+  'use strict';
+
+  const CFG = window.APP_CONFIG || {};
+  const APP_NAME = CFG.appName || 'Workout Tracker';
+  const params = new URLSearchParams(location.search);
+  const CONFIGURED = !!(CFG.supabaseUrl && CFG.supabaseAnonKey && !/YOUR-/.test(CFG.supabaseUrl + CFG.supabaseAnonKey));
+  const DEMO = CFG.demo === true || params.has('demo') || !CONFIGURED;
+
+  // ---------- helpers ----------
+  const $app = document.getElementById('app');
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now());
+  const num = (v) => { if (v === '' || v === null || v === undefined) return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+  const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  const logKey = (exId, week, n) => exId + '|' + week + '|' + n;
+
+  const ICON = {
+    list: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+    back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+    down: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    fwd: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>',
+    tick: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
+    clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5A6170" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M10 2h4"/></svg>',
+    more: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+    chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+    close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    logo: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>'
+  };
+
+  // ---------- programme text parser ----------
+  // Format (one item per line):
+  //   BLOCK: Block 2            (optional)
+  //   DAY: Day 1 - Lower        (or a line starting with "# ")
+  //   SECTION: Strength         (optional, or a line starting with "## ")
+  //   A1 | Back squat | 4 | 4-6 | 3-1-1-0 | 3:00,3:00,3:00,4:00 | Coach note
+  //   code | name | sets | reps | tempo | rest (one value, or one per set) | note
+  function parseRestOne(t) {
+    t = String(t || '').trim().toLowerCase();
+    if (!t) return null;
+    let m;
+    if ((m = t.match(/^(\d+):(\d{1,2})$/))) return +m[1] * 60 + +m[2];
+    if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes)$/))) return Math.round(+m[1] * 60);
+    if ((m = t.match(/^(\d+)\s*(s|sec|secs|second|seconds)$/))) return +m[1];
+    if ((m = t.match(/^(\d+(?:\.\d+)?)$/))) { const n = +m[1]; return n <= 10 ? Math.round(n * 60) : Math.round(n); }
+    return null;
+  }
+  function parseRestList(t, sets) {
+    const parts = String(t || '').split(/[,;/]/).map(parseRestOne).filter((v) => v !== null);
+    const out = [];
+    for (let i = 0; i < sets; i++) out.push(parts.length ? (parts[i] ?? parts[parts.length - 1]) : 120);
+    return out;
+  }
+  function parseProgramme(text) {
+    const res = { name: '', days: [], warnings: [] };
+    let day = null, section = '';
+    const lines = String(text || '').split(/\r?\n/);
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line) return;
+      let m;
+      if ((m = line.match(/^block\s*:\s*(.+)$/i))) { res.name = m[1].trim(); return; }
+      if ((m = line.match(/^(?:day\s*:\s*|#\s+)(.+)$/i)) && !line.startsWith('##')) { day = { name: m[1].trim(), exercises: [] }; res.days.push(day); section = ''; return; }
+      if ((m = line.match(/^(?:section\s*:\s*|##\s+)(.+)$/i))) { section = m[1].trim(); return; }
+      if (line.includes('|')) {
+        const f = line.split('|').map((s) => s.trim());
+        if (f.length < 4) { res.warnings.push('Line ' + (i + 1) + ': needs at least code | name | sets | reps'); return; }
+        if (!day) { day = { name: 'Day 1', exercises: [] }; res.days.push(day); }
+        const sets = Math.min(20, Math.max(1, parseInt(f[2], 10) || 3));
+        day.exercises.push({
+          code: f[0], name: f[1] || 'Exercise', sets, reps: f[3] || '', tempo: f[4] || '',
+          rest_seconds: parseRestList(f[5], sets), note: f.slice(6).join(' | '), section
+        });
+        return;
+      }
+      res.warnings.push('Line ' + (i + 1) + ' skipped: "' + line.slice(0, 40) + '"');
+    });
+    if (!res.name) res.name = 'Block starting ' + todayISO();
+    return res;
+  }
+
+  const AI_PROMPT = `Convert my training programme below into this exact plain-text format. Output only the converted text, nothing else.
+
+BLOCK: <a short name for this 12-week block>
+DAY: <day name, e.g. Day 1 - Lower>
+SECTION: <section name, e.g. Strength, Superset, Finisher>
+<code> | <exercise name> | <number of sets> | <rep range> | <tempo or blank> | <rest after each set> | <coach note or blank>
+
+Rules:
+- One exercise per line, fields separated by " | ".
+- Rest: write one value (e.g. 2:00) if every set has the same rest, or one value per set separated by commas (e.g. 3:00,3:00,3:00,4:00). Use m:ss. If no rest is given, leave it blank (the app uses 2:00).
+- Supersets: exercises done back to back share a letter (B1, B2, B3). Give every exercise in the superset except the last a rest of 0:00, and put the rest between rounds on the last one.
+- Keep the coach's codes (A1, B1, B2...). If there are none, number them A1, B1, C1... and only share a letter for supersets.
+- Do not invent anything. Leave a field blank if it is not in the programme.
+
+My programme:
+`;
+
+  // ---------- data layer ----------
+  function supabaseApi() {
+    const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
+    const chk = ({ data, error }) => { if (error) throw error; return data; };
+    return {
+      demo: false,
+      async session() { return chk(await sb.auth.getSession()).session; },
+      onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
+      async signIn(email, password) { chk(await sb.auth.signInWithPassword({ email, password })); },
+      async signUp(email, password, firstName) {
+        const d = chk(await sb.auth.signUp({ email, password, options: { data: { first_name: firstName }, emailRedirectTo: location.origin + location.pathname } }));
+        return d.session;
+      },
+      async signOut() { await sb.auth.signOut(); },
+      async resetPassword(email) { chk(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })); },
+      async updatePassword(password) { chk(await sb.auth.updateUser({ password })); },
+      async loadAll() {
+        // Supabase returns at most 1,000 rows per request, so page through logs.
+        const allRows = async (build) => { let out = []; for (let from = 0; ; from += 1000) { const d = chk(await build().range(from, from + 999)); out = out.concat(d); if (d.length < 1000) return out; } };
+        const blockData = async (b) => {
+          const days = chk(await sb.from('days').select('*').eq('block_id', b.id).order('position'));
+          const exercises = days.length ? chk(await sb.from('exercises').select('*').in('day_id', days.map((d) => d.id)).order('position')) : [];
+          const logs = exercises.length ? await allRows(() => sb.from('set_logs').select('*').in('exercise_id', exercises.map((e) => e.id)).order('id')) : [];
+          return { days, exercises, logs };
+        };
+        const blocks = chk(await sb.from('blocks').select('*').order('created_at', { ascending: false }).limit(10));
+        const block = blocks.find((b) => b.active) || null;
+        const prevBlock = block ? blocks.find((b) => b.id !== block.id && b.created_at < block.created_at) : null;
+        const prev = prevBlock ? await blockData(prevBlock) : { exercises: [], logs: [] };
+        if (!block) return { block: null, days: [], exercises: [], logs: [], prev: { exercises: [], logs: [] } };
+        return { block, ...(await blockData(block)), prev: { exercises: prev.exercises, logs: prev.logs } };
+      },
+      async saveBlock(p) {
+        chk(await sb.from('blocks').update({ active: false }).eq('active', true));
+        const block = chk(await sb.from('blocks').insert({ name: p.name, start_date: p.start_date, weeks: p.weeks, active: true }).select().single());
+        const days = chk(await sb.from('days').insert(p.days.map((d, i) => ({ block_id: block.id, position: i, name: d.name }))).select());
+        const byPos = {}; days.forEach((d) => { byPos[d.position] = d.id; });
+        const rows = [];
+        p.days.forEach((d, i) => d.exercises.forEach((e, j) => rows.push({
+          day_id: byPos[i], position: j, code: e.code, section: e.section, name: e.name, sets: e.sets,
+          reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds
+        })));
+        if (rows.length) chk(await sb.from('exercises').insert(rows));
+      },
+      async upsertLog(l) {
+        return chk(await sb.from('set_logs').upsert(l, { onConflict: 'exercise_id,week,set_number' }).select().single());
+      },
+      async exportAll() {
+        const out = {};
+        for (const t of ['blocks', 'days', 'exercises', 'set_logs']) {
+          out[t] = [];
+          for (let from = 0; ; from += 1000) { const d = chk(await sb.from(t).select('*').order('id').range(from, from + 999)); out[t] = out[t].concat(d); if (d.length < 1000) break; }
+        }
+        return out;
+      }
+    };
+  }
+
+  // Demo mode: everything lives in this browser only. For trying the app out.
+  function demoApi() {
+    const KEY = 'wt-demo-v1';
+    const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch (e) { return null; } };
+    const save = (db) => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* ignore */ } };
+    let db = load();
+    if (!db) { db = seedDemo(); save(db); }
+    return {
+      demo: true,
+      async session() { return { user: { email: 'demo@example.com' } }; },
+      onAuth() {},
+      async signIn() {}, async signUp() { return {}; }, async signOut() { localStorage.removeItem(KEY); db = seedDemo(); save(db); },
+      async resetPassword() {}, async updatePassword() {},
+      async loadAll() {
+        const blockData = (b) => {
+          const days = db.days.filter((d) => d.block_id === b.id).sort((x, y) => x.position - y.position);
+          const ids = new Set(days.map((d) => d.id));
+          const exercises = db.exercises.filter((e) => ids.has(e.day_id)).sort((x, y) => x.position - y.position);
+          const exIds = new Set(exercises.map((e) => e.id));
+          return { days, exercises, logs: db.set_logs.filter((l) => exIds.has(l.exercise_id)) };
+        };
+        const sorted = db.blocks.slice().sort((a, b) => b.created_at.localeCompare(a.created_at));
+        const block = sorted.find((b) => b.active) || null;
+        const prevBlock = block ? sorted.find((b) => b.id !== block.id && b.created_at < block.created_at) : null;
+        const prev = prevBlock ? blockData(prevBlock) : { exercises: [], logs: [] };
+        if (!block) return { block: null, days: [], exercises: [], logs: [], prev: { exercises: [], logs: [] } };
+        return JSON.parse(JSON.stringify({ block, ...blockData(block), prev: { exercises: prev.exercises, logs: prev.logs } }));
+      },
+      async saveBlock(p) { db.blocks.forEach((b) => { b.active = false; }); insertBlock(db, p); save(db); },
+      async upsertLog(l) {
+        let row = db.set_logs.find((x) => x.exercise_id === l.exercise_id && x.week === l.week && x.set_number === l.set_number);
+        if (row) Object.assign(row, l, { logged_at: new Date().toISOString() });
+        else { row = { id: uid(), logged_at: new Date().toISOString(), ...l }; db.set_logs.push(row); }
+        save(db); return { ...row };
+      },
+      async exportAll() { return JSON.parse(JSON.stringify(db)); }
+    };
+  }
+  function insertBlock(db, p) {
+    const block = { id: uid(), name: p.name, start_date: p.start_date, weeks: p.weeks, active: true, created_at: new Date().toISOString() };
+    db.blocks.push(block);
+    p.days.forEach((d, i) => {
+      const day = { id: uid(), block_id: block.id, position: i, name: d.name };
+      db.days.push(day);
+      d.exercises.forEach((e, j) => db.exercises.push({ id: uid(), day_id: day.id, position: j, code: e.code, section: e.section, name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds.slice() }));
+    });
+    return block;
+  }
+  function seedDemo() {
+    const db = { blocks: [], days: [], exercises: [], set_logs: [] };
+    const start = new Date(); start.setDate(start.getDate() - 28);
+    const p = parseProgramme(`BLOCK: Demo block
+DAY: Day 1 - Lower
+SECTION: Strength
+A1 | Back squat | 4 | 4-6 | 3-1-1-0 | 3:00,3:00,3:00,4:00 | Top sets at RPE 8. Add 2.5 kg once you hit 6 reps on every set.
+SECTION: Superset
+B1 | Romanian deadlift | 3 | 8-10 | 3-0-1-0 | 0:00 | Soft knees, push the hips back.
+B2 | Walking lunge | 3 | 10/leg | | 2:00 | Rest 2 minutes after this, then back to B1.
+SECTION: Finisher
+C1 | Seated leg curl | 3 | 12-15 | 2-0-1-1 | 1:00 | Pause for 1 second at full contraction.
+DAY: Day 2 - Upper
+SECTION: Strength
+A1 | Bench press | 4 | 5-7 | 3-1-1-0 | 2:30 |
+B1 | Chest-supported row | 4 | 8-10 | | |`);
+    p.start_date = start.toISOString().slice(0, 10); p.weeks = 12;
+    const block = insertBlock(db, p);
+    const hist = { 'Back squat': [80, 82.5, 85, 87.5], 'Romanian deadlift': [60, 65, 67.5, 70], 'Walking lunge': [14, 14, 16, 16], 'Seated leg curl': [40, 40, 45, 45], 'Bench press': [60, 62.5, 62.5, 65], 'Chest-supported row': [24, 24, 26, 26] };
+    const repsHist = [[6, 6, 5, 5], [6, 6, 6, 5], [6, 5, 5, 5], [6, 6, 5, 5]];
+    db.exercises.forEach((e) => {
+      (hist[e.name] || []).forEach((kg, w) => {
+        for (let n = 1; n <= e.sets; n++) {
+          const top = parseInt(e.reps, 10) || 8;
+          const r = e.sets === 4 ? repsHist[w][n - 1] : Math.max(1, top + 2 - n + 1 - (w % 2));
+          db.set_logs.push({ id: uid(), exercise_id: e.id, week: w + 1, set_number: n, weight: kg, reps: r, rest_seconds: e.rest_seconds[n - 1], done: true, logged_at: new Date().toISOString() });
+        }
+      });
+    });
+    void block;
+    return db;
+  }
+
+  // ---------- state ----------
+  const S = {
+    view: 'loading', api: null, session: null,
+    auth: { mode: 'signin', msg: null, busy: false },
+    data: { block: null, days: [], exercises: [], logs: [], prev: { exercises: [], logs: [] } },
+    logs: {},          // key -> log row (current block)
+    prevLogs: {},      // key -> log row (previous block)
+    week: 1, autoWeek: 1, manualWeek: 0,
+    dayId: null, st: 0,
+    drafts: {},        // key -> {weight, reps}
+    restOverride: {},  // key -> seconds (today only)
+    overview: false, menu: false, restOpen: false, openDay: undefined, timerEdit: false, progOpen: null,
+    timer: { end: 0, state: 'idle' },
+    imp: { text: '', parsed: null, day: 0, weeks: 12, busy: false, msg: null, confirm: false },
+    toast: ''
+  };
+
+  const DEFAULT_REST = 120;
+  const dayExercises = (dayId) => S.data.exercises.filter((e) => e.day_id === dayId).sort((a, b) => a.position - b.position);
+  const exById = (id) => S.data.exercises.find((e) => e.id === id);
+  const coachRest = (ex, n) => (ex.rest_seconds && ex.rest_seconds.length ? (ex.rest_seconds[n - 1] ?? ex.rest_seconds[ex.rest_seconds.length - 1]) : DEFAULT_REST);
+  const restFor = (ex, n) => { const k = logKey(ex.id, S.week, n); return S.restOverride[k] ?? S.logs[k]?.rest_seconds ?? coachRest(ex, n); };
+  const doneSets = (ex, week) => { let c = 0; for (let n = 1; n <= ex.sets; n++) if (S.logs[logKey(ex.id, week, n)]?.done) c++; return c; };
+  const topWeight = (ls) => { const ws = ls.map((l) => Number(l.weight)).filter((v) => Number.isFinite(v) && v > 0); return ws.length ? Math.max(...ws) : null; };
+
+  // ---------- weeks: follow the sessions you actually do, not the calendar ----------
+  // The current week is the latest week you've logged in. It moves on only once every
+  // workout in that week has been started, so a missed week is repeated, not skipped.
+  function dayStarted(dayId, w) { return dayExercises(dayId).some((e) => doneSets(e, w) > 0); }
+  function weekComplete(w) { return S.data.days.length > 0 && S.data.days.every((d) => dayStarted(d.id, w)); }
+  function computeAutoWeek() {
+    let m = 0;
+    Object.values(S.logs).forEach((l) => { if (l.done && l.week > m) m = l.week; });
+    const w = !m ? 1 : (weekComplete(m) ? m + 1 : m);
+    return Math.min(52, Math.max(w, S.manualWeek || 0));
+  }
+  function refreshWeek() { S.autoWeek = computeAutoWeek(); S.week = S.autoWeek; S.openDay = undefined; }
+
+  // ---------- stations: one screen per exercise, or per superset (B1 + B2) ----------
+  function letterOf(code) { const m = String(code || '').trim().match(/^([A-Za-z]+)\s*\d+/); return m ? m[1].toUpperCase() : null; }
+  function stationsFor(dayId) {
+    const out = [];
+    dayExercises(dayId).forEach((e) => {
+      const L = letterOf(e.code); const last = out[out.length - 1];
+      if (L && last && last.letter === L) last.members.push(e); else out.push({ letter: L, members: [e] });
+    });
+    out.forEach((s) => { s.superset = s.members.length > 1; });
+    return out;
+  }
+  function stationRows(st) {
+    const rounds = Math.max(...st.members.map((m) => m.sets));
+    const rows = [];
+    for (let r = 1; r <= rounds; r++) {
+      const inRound = st.members.filter((m) => m.sets >= r);
+      inRound.forEach((m, i) => rows.push({ ex: m, n: r, lastInRound: i === inRound.length - 1 }));
+    }
+    return rows;
+  }
+  // In a superset you go straight from B1 into B2; the rest comes after the last exercise of the round.
+  const restAfter = (st, row) => (st.superset && !row.lastInRound ? 0 : restFor(row.ex, row.n));
+  const rowDone = (row) => !!S.logs[logKey(row.ex.id, S.week, row.n)]?.done;
+  const currentRowIdx = (rows) => rows.findIndex((r) => !rowDone(r));
+  const stationDone = (st) => st.members.every((m) => doneSets(m, S.week) === m.sets);
+  function currentStation() { return stationsFor(S.dayId)[S.st] || null; }
+  function stationIndexOf(dayId, exId) { return Math.max(0, stationsFor(dayId).findIndex((s) => s.members.some((m) => m.id === exId))); }
+  function restPoint() {
+    const st = currentStation(); if (!st) return null;
+    const rows = stationRows(st);
+    let i = currentRowIdx(rows); if (i < 0) i = rows.length - 1;
+    for (let j = i; j < rows.length; j++) { const s = restAfter(st, rows[j]); if (s > 0) return { row: rows[j], secs: s }; }
+    for (let j = rows.length - 1; j >= 0; j--) { const s = restAfter(st, rows[j]); if (s > 0) return { row: rows[j], secs: s }; }
+    return null;
+  }
+
+  // ---------- "last time" numbers ----------
+  function hasNumbers(src, id, w, sets) {
+    for (let n = 1; n <= Math.max(sets, 1); n++) { const l = src[logKey(id, w, n)]; if (l && (l.weight !== null || l.reps !== null)) return true; }
+    return false;
+  }
+  // The most recent week with numbers for this exercise; falls back to the same exercise in the previous block.
+  function lastInfo(ex) {
+    for (let w = S.week - 1; w >= 1; w--) if (hasNumbers(S.logs, ex.id, w, ex.sets)) return { label: 'Wk ' + w, src: S.logs, id: ex.id, week: w, sets: ex.sets };
+    const name = ex.name.trim().toLowerCase();
+    let best = null;
+    S.data.prev.exercises.filter((p) => p.name.trim().toLowerCase() === name).forEach((p) => {
+      for (let w = 52; w >= 1; w--) if (hasNumbers(S.prevLogs, p.id, w, p.sets)) { if (!best || w > best.week) best = { label: 'Last block', src: S.prevLogs, id: p.id, week: w, sets: p.sets }; break; }
+    });
+    return best;
+  }
+  function lastSet(info, n) {
+    if (!info) return null;
+    return info.src[logKey(info.id, info.week, n)] || (n > info.sets ? info.src[logKey(info.id, info.week, info.sets)] : null) || null;
+  }
+  // Suggested weight: what you used on your previous set today, otherwise last time's.
+  function proposedWeight(ex, n, info) {
+    for (let k = n - 1; k >= 1; k--) {
+      const key = logKey(ex.id, S.week, k);
+      const d = num(S.drafts[key]?.weight); if (d !== null) return d;
+      const l = S.logs[key]; if (l && l.weight !== null && l.weight !== undefined) return l.weight;
+    }
+    return lastSet(info, n)?.weight ?? null;
+  }
+
+  function indexLogs() {
+    S.logs = {}; S.data.logs.forEach((l) => { S.logs[logKey(l.exercise_id, l.week, l.set_number)] = l; });
+    S.prevLogs = {}; (S.data.prev?.logs || []).forEach((l) => { S.prevLogs[logKey(l.exercise_id, l.week, l.set_number)] = l; });
+  }
+  async function loadData() {
+    S.data = await S.api.loadAll();
+    if (!S.data.prev) S.data.prev = { exercises: [], logs: [] };
+    indexLogs();
+    S.manualWeek = 0;
+    refreshWeek();
+  }
+
+  function toast(msg) { S.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 3200); }
+
+  // ---------- timer, sound, wake lock ----------
+  let audioCtx = null, tickHandle = null, wakeLock = null;
+  function unlockAudio() { try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* no audio */ } }
+  function beep() {
+    try {
+      if (!audioCtx) return;
+      [0, 0.25, 0.5].forEach((t) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+        const at = audioCtx.currentTime + t;
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.3, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+        o.start(at); o.stop(at + 0.2);
+      });
+    } catch (e) { /* ignore */ }
+  }
+  function startTimer(secs) { S.timer = { end: Date.now() + secs * 1000, state: 'running' }; ensureTick(); }
+  function ensureTick() { clearInterval(tickHandle); tickHandle = setInterval(updateTimerDom, 250); updateTimerDom(); }
+  function stopTimer(state) { clearInterval(tickHandle); S.timer = { end: 0, state: state || 'idle' }; }
+  function timerRemaining() { return Math.max(0, Math.ceil((S.timer.end - Date.now()) / 1000)); }
+  function idleTimerSeconds() { const p = restPoint(); return p ? p.secs : DEFAULT_REST; }
+  function timerView() {
+    if (S.timer.state === 'running') return { label: 'RESTING', time: fmt(timerRemaining()), go: false, secs: timerRemaining() };
+    if (S.timer.state === 'go') return { label: 'GO: NEXT SET', time: '0:00', go: true, secs: idleTimerSeconds() };
+    return { label: 'REST TIMER', time: fmt(idleTimerSeconds()), go: false, secs: idleTimerSeconds() };
+  }
+  function updateTimerDom() {
+    if (S.timer.state === 'running' && timerRemaining() <= 0) {
+      stopTimer('go');
+      beep();
+      try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) { /* ignore */ }
+    }
+    const el = document.getElementById('timer');
+    if (!el) return;
+    const v = timerView();
+    el.classList.toggle('go', v.go);
+    el.querySelector('[data-t=label]').textContent = S.timerEdit ? 'TYPE A TIME' : v.label;
+    const t = el.querySelector('[data-t=time]'); if (t) t.textContent = v.time;
+    const mb = el.querySelector('[data-t=main]'); if (mb) mb.textContent = S.timer.state === 'running' ? 'Skip' : 'Start';
+  }
+  // Typed times: "2" = 2 min, "90" = 90 s, "130" = 1:30, "2:15" = 2:15.
+  function parseTimerInput(v) {
+    v = String(v || '').trim();
+    if (!v) return null;
+    if (/^\d+$/.test(v) && v.length >= 3) { const s = +v.slice(-2); if (s > 59) return null; return Math.min(3600, +v.slice(0, -2) * 60 + s); }
+    const r = parseRestOne(v);
+    return r === null ? null : Math.min(3600, r);
+  }
+  function applyTimerInput(value) {
+    S.timerEdit = false;
+    const secs = parseTimerInput(value);
+    if (secs === null) { render(); toast('Type minutes and seconds, e.g. 2:30, 150 or 90'); return; }
+    if (S.timer.state === 'running') { if (secs === 0) stopTimer(); else S.timer.end = Date.now() + secs * 1000; }
+    else {
+      const p = restPoint();
+      if (p) { const k = logKey(p.row.ex.id, S.week, p.row.n); S.restOverride[k] = secs; if (S.logs[k]?.done) saveSet(p.row.ex, p.row.n, { rest_seconds: secs }); }
+      if (S.timer.state === 'go') S.timer.state = 'idle';
+    }
+    render();
+  }
+  async function keepAwake(on) {
+    try {
+      if (on && 'wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+      if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch (e) { /* not supported */ }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (S.view === 'workout') { keepAwake(true); updateTimerDom(); }
+  });
+
+  // ---------- render ----------
+  function render() {
+    let html = '';
+    switch (S.view) {
+      case 'loading': html = '<div class="center"><p class="sub">Loading…</p></div>'; break;
+      case 'setup': html = viewSetup(); break;
+      case 'auth': html = viewAuth(); break;
+      case 'home': html = viewHome(); break;
+      case 'progress': html = viewProgress(); break;
+      case 'workout': html = viewWorkout(); break;
+      case 'summary': html = viewSummary(); break;
+      case 'import': html = viewImport(); break;
+    }
+    if (S.toast) html += '<div class="toast" role="status">' + esc(S.toast) + '</div>';
+    const active = document.activeElement;
+    const focusId = active && active.id;
+    $app.innerHTML = html;
+    if (S.view === 'workout' && S.timerEdit) { const t = document.getElementById('timer-input'); if (t) { t.focus(); t.select(); } }
+    else if (focusId) { const el = document.getElementById(focusId); if (el) el.focus(); }
+    if (S.view === 'workout') { pinTimer(); updateTimerDom(); }
+  }
+  // Keep the rest timer pinned directly under the header, whatever height the header wraps to.
+  function pinTimer() {
+    const bar = document.querySelector('.topbar'), t = document.getElementById('timer');
+    if (bar && t) t.style.top = bar.offsetHeight + 'px';
+  }
+  window.addEventListener('resize', pinTimer);
+
+  function viewSetup() {
+    return `<div class="content" style="padding-top:48px">
+      <div class="logo">${ICON.logo}</div>
+      <h1 class="display" style="font-size:28px">${esc(APP_NAME)}</h1>
+      <div class="msg info">This copy isn't connected to Supabase yet. Fill in <b>config.js</b> (see README), then reload.</div>
+      <a class="btn btn-primary btn-block" href="?demo">Try the demo (saved in this browser only)</a>
+    </div>`;
+  }
+
+  function viewAuth() {
+    const a = S.auth, mode = a.mode;
+    const msg = a.msg ? `<div class="msg ${a.msg.type}" role="alert">${esc(a.msg.text)}</div>` : '';
+    let form = '';
+    if (mode === 'signin' || mode === 'create') {
+      form = `<div class="tabs" role="group" aria-label="Account">
+          <button class="btn ${mode === 'signin' ? 'on' : ''}" data-action="auth-mode" data-mode="signin" aria-pressed="${mode === 'signin'}">Sign in</button>
+          <button class="btn ${mode === 'create' ? 'on' : ''}" data-action="auth-mode" data-mode="create" aria-pressed="${mode === 'create'}">Create account</button>
+        </div>
+        <form class="form" data-form="${mode}">
+          ${mode === 'create' ? '<label>First name<input class="field" id="f-name" name="name" autocomplete="given-name" required></label>' : ''}
+          <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" required></label>
+          <label>Password<input class="field" id="f-pw" type="password" name="password" minlength="${mode === 'create' ? 10 : 1}" autocomplete="${mode === 'create' ? 'new-password' : 'current-password'}" ${mode === 'create' ? 'placeholder="At least 10 characters"' : ''} required></label>
+          ${mode === 'create' ? '<label>Confirm password<input class="field" id="f-pw2" type="password" name="password2" autocomplete="new-password" required></label>' : ''}
+          ${msg}
+          <button class="btn btn-primary btn-block" type="submit" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Please wait…' : (mode === 'create' ? 'Create account' : 'Sign in')}</button>
+          ${mode === 'signin' ? '<button type="button" class="btn btn-ghost" data-action="auth-mode" data-mode="forgot">Forgot password?</button>' : '<p class="sub" style="text-align:center;margin:0">We\'ll email you a link to confirm your address.</p>'}
+        </form>`;
+    } else if (mode === 'forgot') {
+      form = `<form class="form" data-form="forgot">
+          <h2 style="font-size:20px">Reset your password</h2>
+          <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" required></label>
+          ${msg}
+          <button class="btn btn-primary btn-block" type="submit" ${a.busy ? 'disabled' : ''}>Send reset link</button>
+          <button type="button" class="btn btn-ghost" data-action="auth-mode" data-mode="signin">Back to sign in</button>
+        </form>`;
+    } else if (mode === 'newpw') {
+      form = `<form class="form" data-form="newpw">
+          <h2 style="font-size:20px">Choose a new password</h2>
+          <label>New password<input class="field" id="f-pw" type="password" name="password" minlength="10" autocomplete="new-password" required></label>
+          ${msg}
+          <button class="btn btn-primary btn-block" type="submit" ${a.busy ? 'disabled' : ''}>Save password</button>
+        </form>`;
+    }
+    return `<div class="content" style="padding-top:calc(env(safe-area-inset-top) + 56px);gap:24px">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="logo">${ICON.logo}</div>
+        <h1 class="display" style="font-size:30px">${esc(APP_NAME)}</h1>
+        <p class="sub" style="font-size:15px;color:var(--text-2);margin:0">Your programme, last week's numbers and this week's log in one place.</p>
+      </div>
+      ${form}
+      <div class="card" style="flex-direction:row;align-items:flex-start;margin-top:auto">
+        <span style="font-size:13px;line-height:1.45;color:var(--text-2)">Each account sees only its own programme and logs.</span>
+      </div>
+    </div>`;
+  }
+
+  function menuSheet() {
+    if (!S.menu) return '';
+    const b = S.data.block;
+    const canSkip = b && S.week === S.autoWeek && S.data.days.some((d) => dayStarted(d.id, S.week)) && !weekComplete(S.week);
+    return `<div class="sheet-backdrop" data-action="close-menu">
+      <div class="sheet" role="dialog" aria-modal="true" aria-label="Menu" data-stop="1">
+        <div class="topbar-row"><h2 class="display" style="font-size:22px">Menu</h2><button class="icon-btn" data-action="close-menu" aria-label="Close">${ICON.close}</button></div>
+        ${canSkip ? `<button class="btn btn-outline btn-block" data-action="skip-week">Move on to week ${S.week + 1} without finishing week ${S.week}</button>` : ''}
+        <button class="btn btn-outline btn-block" data-action="go-import">Load a new 12-week block</button>
+        <button class="btn btn-outline btn-block" data-action="export">Export my data (backup file)</button>
+        <button class="btn btn-outline btn-block" data-action="signout">${S.api.demo ? 'Reset demo data' : 'Sign out'}</button>
+      </div></div>`;
+  }
+  function tabBar(active) {
+    return `<nav class="tabbar" aria-label="Sections">
+      <button class="tab ${active === 'home' ? 'on' : ''}" data-action="tab-home" aria-current="${active === 'home' ? 'page' : 'false'}">${ICON.list}<span>Workouts</span></button>
+      <button class="tab ${active === 'progress' ? 'on' : ''}" data-action="tab-progress" aria-current="${active === 'progress' ? 'page' : 'false'}">${ICON.chart}<span>Progress</span></button>
+    </nav>`;
+  }
+
+  function viewHome() {
+    const b = S.data.block;
+    const demoNote = S.api.demo ? '<div class="msg info">Demo mode: data is saved in this browser only.</div>' : '';
+    const menuBtn = `<button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button>`;
+    if (!b) {
+      return `<header class="topbar"><div class="topbar-row"><span class="eyebrow">${esc(APP_NAME)}</span>${menuBtn}</div></header>
+        <div class="content">${demoNote}
+          <h1 class="display" style="font-size:26px">No programme yet</h1>
+          <p class="sub" style="font-size:15px;margin:0">Load your coach's 12-week block to get started.</p>
+          <button class="btn btn-primary btn-block" data-action="go-import">Load programme</button>
+        </div>${menuSheet()}`;
+    }
+    if (S.openDay === undefined) {
+      const firstUnfinished = S.data.days.find((d) => !dayStarted(d.id, S.week)) || S.data.days.find((d) => dayExercises(d.id).some((e) => doneSets(e, S.week) < e.sets));
+      S.openDay = (firstUnfinished || S.data.days[0] || {}).id || null;
+    }
+    const editing = S.week !== S.autoWeek;
+    const finished = S.autoWeek > b.weeks;
+    const maxWeek = Math.max(b.weeks, S.autoWeek);
+    const days = S.data.days.map((d) => {
+      const exs = dayExercises(d.id);
+      const total = exs.reduce((t, e) => t + e.sets, 0);
+      const done = exs.reduce((t, e) => t + doneSets(e, S.week), 0);
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      const open = S.openDay === d.id;
+      const sts = stationsFor(d.id);
+      const list = open ? `<div class="day-list">
+          ${sts.map((st) => {
+            const items = st.members.map((x) => {
+              const c = doneSets(x, S.week);
+              const status = c === x.sets ? '<span class="status-done">Done</span>' : (c ? c + ' of ' + x.sets + ' sets' : x.sets + ' × ' + esc(x.reps));
+              return `<button class="ov-item" data-action="open-ex" data-day="${esc(d.id)}" data-ex="${esc(x.id)}"><span class="badge">${esc(x.code || '•')}</span><span class="ov-text"><b>${esc(x.name)}</b><span>${status}</span></span>${ICON.fwd}</button>`;
+            }).join('');
+            return st.superset ? `<div class="ss-group"><span class="ss-label">Superset · ${st.members.length} exercises back to back</span>${items}</div>` : items;
+          }).join('')}
+          <button class="btn btn-primary btn-block" data-action="open-day" data-day="${esc(d.id)}">${done === total && total ? 'Review workout' : (done ? 'Continue workout' : 'Start workout')}</button>
+        </div>` : '';
+      return `<div class="day-card ${open ? 'open' : ''}">
+        <button class="day-btn" data-action="toggle-day" data-day="${esc(d.id)}" aria-expanded="${open}">
+          <span class="grow"><b>${esc(d.name)}</b><span class="sub">${exs.length} exercises · ${done ? done + ' of ' + total + ' sets' : 'not started'}</span>
+          <span class="progress" aria-hidden="true"><span style="width:${pct}%"></span></span></span>
+          <span class="chev" aria-hidden="true">${ICON.down}</span></button>
+        ${list}</div>`;
+    }).join('');
+    const wkLabel = S.week > b.weeks ? `Week ${S.week} (extra)` : `Week ${S.week} of ${b.weeks}`;
+    const missedNote = !editing && S.data.days.some((d) => dayStarted(d.id, S.week)) && !weekComplete(S.week)
+      ? `<p class="sub" style="margin:0">Week ${S.week} stays open until every workout in it is done, so a missed session gets repeated, not skipped.</p>` : '';
+    return `<header class="topbar">
+        <div class="topbar-row"><span class="eyebrow">${esc(b.name)}</span>${menuBtn}</div>
+        <div class="topbar-row">
+          <div class="week-switch">
+            <button class="icon-btn" data-action="week" data-d="-1" aria-label="Previous week" ${S.week <= 1 ? 'disabled' : ''}>${ICON.back}</button>
+            <b>${wkLabel}</b>
+            <button class="icon-btn" data-action="week" data-d="1" aria-label="Next week" ${S.week >= maxWeek ? 'disabled' : ''}>${ICON.fwd}</button>
+          </div>
+          ${editing ? '' : '<span class="sub">Current</span>'}
+        </div>
+      </header>
+      <div class="content with-tabbar">${demoNote}
+        ${editing ? `<div class="banner" role="status"><span>Viewing week ${S.week}. Changes go into week ${S.week}.</span><button class="btn btn-outline" data-action="week-now">Back to week ${S.autoWeek}</button></div>` : ''}
+        ${finished && !editing ? `<div class="card"><b style="font-size:16px">Your ${b.weeks}-week block is finished</b><span class="sub" style="font-size:14px">Load your coach's next block, or keep logging here as extra weeks. Nothing gets overwritten.</span><button class="btn btn-primary" data-action="go-import">Load next block</button></div>` : ''}
+        <h1 class="display" style="font-size:26px">${editing ? 'Week ' + S.week + ' workouts' : 'Workouts this week'}</h1>
+        ${days || '<p class="empty">This block has no days.</p>'}
+        ${missedNote}
+      </div>${tabBar('home')}${menuSheet()}`;
+  }
+
+  function viewProgress() {
+    const b = S.data.block;
+    if (!b) { S.view = 'home'; return viewHome(); }
+    let maxW = 0; Object.values(S.logs).forEach((l) => { if (l.week > maxW && (l.weight !== null || l.reps !== null)) maxW = l.week; });
+    const weeks = Math.max(b.weeks, maxW);
+    const sections = S.data.days.map((d) => {
+      const items = dayExercises(d.id).map((ex) => {
+        const per = [];
+        for (let w = 1; w <= weeks; w++) {
+          const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (l && (l.weight !== null || l.reps !== null)) ls.push(l); }
+          per.push({ w, top: topWeight(ls), reps: ls.map((l) => l.reps ?? '-').join(' / '), has: ls.length > 0 });
+        }
+        const logged = per.filter((p) => p.top !== null);
+        const first = logged[0], last = logged[logged.length - 1];
+        const diff = first && last ? Math.round((last.top - first.top) * 100) / 100 : null;
+        const vals = logged.map((p) => p.top);
+        const hi = vals.length ? Math.max(...vals) : 1, lo = vals.length ? Math.min(...vals) * 0.8 : 0;
+        const bars = per.map((p) => `<span class="bar ${p.w === S.autoWeek ? 'now' : ''}" style="height:${p.top !== null ? Math.round(12 + ((p.top - lo) / Math.max(1, hi - lo)) * 36) : 3}px" title="Week ${p.w}${p.top !== null ? ': ' + p.top + ' kg' : ''}"></span>`).join('');
+        const open = S.progOpen === ex.id;
+        const table = open ? `<div class="prog-table">${per.filter((p) => p.has).reverse().map((p) => `<div class="hist-row"><span class="wk">Wk ${p.w}</span><span class="kg">${p.top !== null ? esc(p.top) + ' kg' : '-'}</span><span class="reps">${esc(p.reps)}</span></div>`).join('') || '<p class="empty" style="margin:0">Nothing logged yet.</p>'}</div>` : '';
+        const summary = last ? `Best set ${esc(last.top)} kg in week ${last.w}${diff ? ` · <span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : ''}${esc(diff)} kg since week ${first.w}</span>` : ''}` : 'Nothing logged yet';
+        return `<div class="prog-card">
+          <button class="prog-btn" data-action="prog-toggle" data-ex="${esc(ex.id)}" aria-expanded="${open}">
+            <span class="grow"><b>${esc(ex.code ? ex.code + ' ' : '')}${esc(ex.name)}</b><span class="sub">${summary}</span></span>
+            <span class="bars" aria-hidden="true">${bars}</span>
+          </button>${table}</div>`;
+      }).join('');
+      return `<h2 class="section-label">${esc(d.name)}</h2>${items}`;
+    }).join('');
+    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">${esc(b.name)}</span><h1 class="display" style="font-size:22px">Progress</h1></div><button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button></div></header>
+      <div class="content with-tabbar">
+        <p class="sub" style="margin:0">Bars show your heaviest set each week. Tap an exercise for every week's numbers.</p>
+        ${sections}
+      </div>${tabBar('progress')}${menuSheet()}`;
+  }
+
+  function viewWorkout() {
+    const day = S.data.days.find((d) => d.id === S.dayId);
+    const sts = stationsFor(S.dayId);
+    const st = sts[S.st];
+    if (!day || !st) { S.view = 'home'; return viewHome(); }
+    const w = S.week;
+    const tv = timerView();
+    const rows = stationRows(st);
+    const curIdx = currentRowIdx(rows);
+    const infos = {}; st.members.forEach((m) => { infos[m.id] = lastInfo(m); });
+    const single = !st.superset;
+    const lastLabel = single && infos[st.members[0].id] ? 'LAST · ' + infos[st.members[0].id].label.toUpperCase() : 'LAST';
+    const rowHtml = rows.map((row, i) => {
+      const ex = row.ex, n = row.n;
+      const k = logKey(ex.id, w, n);
+      const log = S.logs[k];
+      const info = infos[ex.id];
+      const last = lastSet(info, n);
+      const dr = S.drafts[k] || {};
+      const wVal = dr.weight ?? (log?.weight ?? '');
+      const rVal = dr.reps ?? (log?.reps ?? '');
+      const pw = proposedWeight(ex, n, info);
+      const lastTxt = last && (last.weight !== null || last.reps !== null) ? `${last.weight ?? '-'} × ${last.reps ?? '-'}` : '-';
+      const roundHead = !single && (i === 0 || rows[i - 1].n !== n) ? `<div class="round-head">Round ${n}</div>` : '';
+      const link = !single && !row.lastInRound ? `<div class="straight">${ICON.down}<span>straight into ${esc(rows[i + 1]?.ex.code || 'next')}</span></div>` : '';
+      return `${roundHead}<div class="set ${log?.done ? 'done' : ''} ${i === curIdx ? 'current' : ''}">
+        <div class="set-main">
+          <span class="set-n">${single ? n : esc(ex.code)}</span>
+          <span class="set-last">${esc(lastTxt)}</span>
+          <label><span class="sr-only">${esc(ex.name)} set ${n} weight in kg</span><input class="field" id="w-${esc(ex.id)}-${n}" data-input="weight" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="decimal" value="${esc(wVal)}" placeholder="${esc(pw ?? 'kg')}"></label>
+          <label><span class="sr-only">${esc(ex.name)} set ${n} reps</span><input class="field" id="r-${esc(ex.id)}-${n}" data-input="reps" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="numeric" value="${esc(rVal)}" placeholder="${esc(last?.reps ?? 'reps')}"></label>
+          <button class="icon-btn tick" data-action="log" data-ex="${esc(ex.id)}" data-n="${n}" aria-pressed="${!!log?.done}" aria-label="${log?.done ? 'Undo' : 'Log'} ${esc(ex.name)} set ${n}">${ICON.tick}</button>
+        </div>
+      </div>${link}`;
+    }).join('');
+    // Rest points: after each set (single) or after each round (superset).
+    const restRows = rows.filter((r) => restAfter(st, r) > 0 || (!single && r.lastInRound) || single);
+    let changed = false;
+    const restVals = restRows.map((r) => { const v = restAfter(st, r); if (v !== coachRest(r.ex, r.n)) changed = true; return v; });
+    const restEditor = S.restOpen ? `<div class="rest-editor">
+        ${restRows.map((r, i) => { const c = coachRest(r.ex, r.n); const v = restVals[i]; return `<div class="rest-row"><span>After ${single ? 'set' : 'round'} ${r.n}</span><b>${fmt(v)}</b><span class="coach">${v === c ? 'coach' : 'coach ' + fmt(c)}</span>
+          <button class="icon-btn step" data-action="rest" data-ex="${esc(r.ex.id)}" data-n="${r.n}" data-d="-15" aria-label="Shorten rest after ${single ? 'set' : 'round'} ${r.n} by 15 seconds">−</button>
+          <button class="icon-btn step" data-action="rest" data-ex="${esc(r.ex.id)}" data-n="${r.n}" data-d="15" aria-label="Lengthen rest after ${single ? 'set' : 'round'} ${r.n} by 15 seconds">+</button></div>`; }).join('')}
+        <span class="sub" style="font-size:12px">Changes apply to today only.</span>
+      </div>` : '';
+    const hist = st.members.map((ex) => {
+      const lines = [];
+      for (let wk = w - 1; wk >= 1; wk--) {
+        const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, wk, n)]; if (l && (l.weight !== null || l.reps !== null)) ls.push(l); }
+        if (!ls.length) continue;
+        lines.push(`<div class="hist-row"><span class="wk">Wk ${wk}</span><span class="kg">${esc(topWeight(ls) ?? '-')} kg</span><span class="reps">${esc(ls.map((l) => l.reps ?? '-').join(' / '))}</span></div>`);
+      }
+      return `${single ? '' : `<span class="hist-name">${esc(ex.code)} ${esc(ex.name)}</span>`}${lines.join('') || '<p class="empty" style="margin:0">No history yet in this block.</p>'}`;
+    }).join('');
+    const sheet = S.overview ? `<div class="sheet-backdrop" data-action="close-ov">
+        <div class="sheet" role="dialog" aria-modal="true" aria-label="Today's workout" data-stop="1">
+          <div class="topbar-row"><h2 class="display" style="font-size:22px">${esc(day.name)}</h2><button class="icon-btn" data-action="close-ov" aria-label="Close">${ICON.close}</button></div>
+          ${sts.map((s, i) => {
+            const c = s.members.reduce((t, m) => t + doneSets(m, w), 0), tot = s.members.reduce((t, m) => t + m.sets, 0);
+            const status = i === S.st ? 'Now' : (c === tot ? '<span class="status-done">Done</span>' : (c ? c + ' of ' + tot + ' sets' : 'Not started'));
+            return `<button class="ov-item ${i === S.st ? 'now' : ''}" data-action="jump" data-i="${i}"><span class="badge">${esc(s.superset ? s.letter : (s.members[0].code || i + 1))}</span><span class="ov-text"><b>${s.members.map((m) => esc(m.name)).join(' + ')}</b><span>${s.superset ? 'Superset · ' : ''}${status}</span></span></button>`;
+          }).join('')}
+        </div></div>` : '';
+    const isLast = S.st === sts.length - 1;
+    const cur = curIdx >= 0 ? rows[curIdx] : null;
+    const primary = cur
+      ? `<button class="btn btn-primary" style="flex:1" data-action="done-set">${ICON.tick} ${single ? 'Done set ' + cur.n : 'Done ' + esc(cur.ex.code) + ' · round ' + cur.n}</button>`
+      : `<button class="btn btn-primary" style="flex:1" data-action="next">${isLast ? 'Finish workout' : 'Next exercise'}</button>`;
+    const titleBlock = single
+      ? (() => { const ex = st.members[0]; const meta = [ex.sets + ' sets', (ex.reps || '-') + ' reps', ex.tempo ? 'tempo ' + ex.tempo : ''].filter(Boolean).join(' · ');
+          return `<div style="display:flex;flex-direction:column;gap:4px"><span class="kicker">${esc(ex.code)}${ex.section ? ' · ' + esc(ex.section) : ''}</span><h1 class="display" style="font-size:28px">${esc(ex.name)}</h1><span class="ex-meta">${esc(meta)}</span></div>
+          ${ex.note ? `<details class="coach-note"><summary>Coach: ${esc(ex.note)}</summary></details>` : ''}`; })()
+      : `<div style="display:flex;flex-direction:column;gap:6px"><span class="kicker">Superset ${esc(st.letter)} · ${Math.max(...st.members.map((m) => m.sets))} rounds, rest after each round</span>
+          ${st.members.map((ex) => `<div class="ss-title"><span class="badge">${esc(ex.code)}</span><span><b>${esc(ex.name)}</b><span class="ex-meta">${esc([ex.sets + ' sets', (ex.reps || '-') + ' reps', ex.tempo ? 'tempo ' + ex.tempo : ''].filter(Boolean).join(' · '))}</span></span></div>`).join('')}
+        </div>
+        ${st.members.some((m) => m.note) ? `<details class="coach-note"><summary>Coach: ${st.members.filter((m) => m.note).map((m) => esc(m.code) + ' ' + esc(m.note)).join(' · ')}</summary></details>` : ''}`;
+    const timeEl = S.timerEdit
+      ? `<input id="timer-input" class="timer-input" data-input="timer" inputmode="numeric" enterkeyhint="done" autocomplete="off" value="${esc(fmt(tv.secs))}" aria-label="Rest time. Type minutes and seconds, for example 2:30">`
+      : `<button class="time" data-action="timer-edit" data-t="time" aria-label="Rest time ${esc(tv.time)}. Tap to type a time">${tv.time}</button>`;
+    return `<header class="topbar">
+        <div class="topbar-row">
+          <button class="icon-btn" data-action="go-home" aria-label="Back to workouts">${ICON.back}</button>
+          <div style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0">
+            <span class="eyebrow">${esc(day.name)}</span>
+            <span class="sub">${S.st + 1} of ${sts.length} · Week ${w}</span>
+          </div>
+          <button class="btn btn-outline" data-action="open-ov" aria-label="Show the whole workout">${ICON.list}List</button>
+        </div>
+        <div class="dots" aria-hidden="true">${sts.map((s, i) => `<span class="${stationDone(s) ? 'on' : (i === S.st ? 'here' : '')}"></span>`).join('')}</div>
+      </header>
+      <div class="content">
+        ${w !== S.autoWeek ? `<div class="banner" role="status"><span>Editing week ${w}</span><button class="btn btn-outline" data-action="week-now-workout">Back to week ${S.autoWeek}</button></div>` : ''}
+        ${titleBlock}
+        <div class="timer ${tv.go ? 'go' : ''}" id="timer">
+          <div class="timer-main"><small data-t="label">${S.timerEdit ? 'TYPE A TIME' : tv.label}</small>${timeEl}</div>
+          <div style="display:flex;gap:6px">
+            <button class="btn" data-action="t-adj" data-d="-15" aria-label="Take 15 seconds off the rest">−15s</button>
+            <button class="btn" data-action="t-adj" data-d="15" aria-label="Add 15 seconds to the rest">+15s</button>
+            <button class="btn light" data-action="t-main" data-t="main">${S.timer.state === 'running' ? 'Skip' : 'Start'}</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="sets-head"><span>${single ? 'SET' : ''}</span><span>${lastLabel}</span><span>KG</span><span>REPS</span><span></span></div>
+          ${rowHtml}
+          <button class="rest-sum" data-action="rest-toggle" aria-expanded="${!!S.restOpen}">${ICON.clock}<span>Rest ${restVals.map(fmt).join(' · ')}${changed ? ' (changed)' : ''}</span><span class="edit">${S.restOpen ? 'Done' : 'Edit'}</span></button>
+          ${restEditor}
+          <span class="sub" style="font-size:12px">Grey italic numbers are suggestions from last time or your previous set. Tick with a box empty and it uses them.</span>
+        </div>
+        <div class="card" style="gap:4px">
+          <h2 class="section-label" style="margin-bottom:4px">History this block</h2>
+          ${hist}
+        </div>
+      </div>
+      <nav class="bottom-nav">
+        <button class="icon-btn nav-arrow" data-action="prev" aria-label="Previous exercise" ${S.st === 0 ? 'disabled' : ''}>${ICON.back}</button>
+        ${primary}
+        <button class="icon-btn nav-arrow" data-action="next" aria-label="${isLast ? 'Finish workout' : 'Next exercise'}">${ICON.fwd}</button>
+      </nav>${sheet}`;
+  }
+
+  function viewSummary() {
+    const day = S.data.days.find((d) => d.id === S.dayId);
+    if (!day) { S.view = 'home'; return viewHome(); }
+    const w = S.week;
+    let skipped = 0, ups = 0;
+    const items = dayExercises(day.id).map((ex) => {
+      const c = doneSets(ex, w); skipped += ex.sets - c;
+      const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (l?.done) ls.push(l); }
+      const top = topWeight(ls);
+      const info = lastInfo(ex);
+      const prevLs = []; if (info) for (let n = 1; n <= info.sets; n++) { const l = info.src[logKey(info.id, info.week, n)]; if (l) prevLs.push(l); }
+      const prevTop = topWeight(prevLs);
+      let cmp = '';
+      if (top !== null && prevTop !== null) {
+        const d = Math.round((top - prevTop) * 100) / 100;
+        if (d > 0) { ups++; cmp = `<span class="up">Up ${esc(d)} kg</span>`; } else if (d < 0) cmp = `<span class="down">Down ${esc(-d)} kg</span>`; else cmp = '<span class="sub">Same weight as last time</span>';
+      }
+      return `<div class="sum-row"><span class="badge">${esc(ex.code || '•')}</span><span class="ov-text"><b>${esc(ex.name)}</b><span>${c} of ${ex.sets} sets${top !== null ? ' · best ' + esc(top) + ' kg' : ''}</span></span><span class="sum-cmp">${cmp}</span></div>`;
+    }).join('');
+    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">Week ${w} · ${esc(day.name)}</span><h1 class="display" style="font-size:24px">Workout summary</h1></div></div></header>
+      <div class="content">
+        ${skipped ? `<div class="msg err">${skipped} set${skipped === 1 ? ' is' : 's are'} not ticked. Go back if you did ${skipped === 1 ? 'it' : 'them'}, or leave as skipped.</div>` : `<div class="msg ok">Every set logged${ups ? `, and ${ups} exercise${ups === 1 ? '' : 's'} went up` : ''}.</div>`}
+        <div class="card" style="gap:2px">${items}</div>
+      </div>
+      <nav class="bottom-nav">
+        <button class="btn btn-outline" style="flex:1" data-action="summary-back">Back to workout</button>
+        <button class="btn btn-primary" style="flex:1" data-action="summary-done">Done</button>
+      </nav>`;
+  }
+
+  function viewImport() {
+    const I = S.imp;
+    const msg = I.msg ? `<div class="msg ${I.msg.type}" role="alert">${esc(I.msg.text)}</div>` : '';
+    const header = `<header class="topbar"><div class="topbar-row">
+        <button class="icon-btn" data-action="go-home" aria-label="Back">${ICON.back}</button>
+        <div style="flex:1"><span class="eyebrow">New block · every 12 weeks</span><h1 class="display" style="font-size:22px">Load programme</h1></div>
+      </div></header>`;
+    if (!I.parsed) {
+      return header + `<div class="content">
+        <div class="card">
+          <h2 class="section-label">Step 1: convert with AI</h2>
+          <p class="sub" style="margin:0;font-size:14px;color:var(--text-2)">Copy this prompt, paste it into Claude or ChatGPT with your programme from TrueCoach (text or screenshots) and copy back the answer.</p>
+          <button class="btn btn-outline" data-action="copy-prompt">Copy AI prompt</button>
+        </div>
+        <div class="form">
+          <label>Step 2: paste the converted programme
+            <textarea class="field" id="imp-text" data-input="imp-text" spellcheck="false" placeholder="BLOCK: Block 2&#10;DAY: Day 1 - Lower&#10;A1 | Back squat | 4 | 4-6 | 3-1-1-0 | 3:00 | Note&#10;B1 | RDL | 3 | 8-10 | | 0:00 |&#10;B2 | Lunge | 3 | 10/leg | | 2:00 |">${esc(I.text)}</textarea>
+          </label>
+          ${msg}
+          <button class="btn btn-primary btn-block" data-action="parse">Read programme</button>
+        </div>
+      </div>`;
+    }
+    const P = I.parsed;
+    const d = P.days[I.day] || P.days[0];
+    const count = P.days.reduce((t, x) => t + x.exercises.length, 0);
+    const cur = S.data.block;
+    if (I.confirm && cur) {
+      return header + `<div class="content">
+        <div class="card"><b style="font-size:17px">Replace ${esc(cur.name)}?</b>
+          <span class="sub" style="font-size:14px">You're on week ${S.autoWeek} of ${cur.weeks}. ${esc(P.name)} becomes your active block and starts at week 1. Everything you've logged is kept, and last time's numbers carry over for exercises with the same name.</span></div>
+        ${msg}
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-outline" style="flex:1;height:50px" data-action="imp-cancel">Cancel</button>
+          <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-commit" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : 'Replace block'}</button>
+        </div></div>`;
+    }
+    return header + `<div class="content">
+      <div class="msg ok">Found ${P.days.length} day${P.days.length === 1 ? '' : 's'} and ${count} exercises. Check everything and fix anything that was misread.</div>
+      ${P.warnings.length ? `<div class="msg err">${P.warnings.map(esc).join('<br>')}</div>` : ''}
+      <div class="form">
+        <div style="display:grid;grid-template-columns:3fr 1fr;gap:8px">
+          <label>Block name<input class="field" id="imp-name" data-input="imp-name" value="${esc(P.name)}"></label>
+          <label>Weeks<input class="field" id="imp-weeks" inputmode="numeric" data-input="imp-weeks" value="${esc(I.weeks)}"></label>
+        </div>
+      </div>
+      <div class="day-tabs">${P.days.map((x, i) => `<button class="btn ${i === I.day ? 'on' : ''}" data-action="imp-day" data-i="${i}" aria-pressed="${i === I.day}">${esc(x.name)}</button>`).join('')}</div>
+      ${d ? d.exercises.map((e, j) => `<div class="imp-ex">
+          <div class="imp-head">
+            <label class="imp-full" style="width:64px">Code<input class="field" id="ie-${I.day}-${j}-code" data-input="imp-ex" data-j="${j}" data-f="code" value="${esc(e.code)}"></label>
+            <label class="imp-full" style="flex:1">Exercise<input class="field" id="ie-${I.day}-${j}-name" data-input="imp-ex" data-j="${j}" data-f="name" value="${esc(e.name)}"></label>
+            <button class="icon-btn" data-action="imp-del" data-j="${j}" aria-label="Remove ${esc(e.name)}" style="align-self:flex-end">${ICON.close}</button>
+          </div>
+          <div class="imp-grid">
+            <label>Sets<input class="field" id="ie-${I.day}-${j}-sets" data-input="imp-ex" data-j="${j}" data-f="sets" inputmode="numeric" value="${esc(e.sets)}"></label>
+            <label>Reps<input class="field" id="ie-${I.day}-${j}-reps" data-input="imp-ex" data-j="${j}" data-f="reps" value="${esc(e.reps)}"></label>
+            <label>Tempo<input class="field" id="ie-${I.day}-${j}-tempo" data-input="imp-ex" data-j="${j}" data-f="tempo" value="${esc(e.tempo)}"></label>
+          </div>
+          <label class="imp-full">Rest after each set<input class="field" id="ie-${I.day}-${j}-rest" data-input="imp-ex" data-j="${j}" data-f="rest" value="${esc(e.rest_seconds.map(fmt).join(', '))}"></label>
+          <label class="imp-full">Coach note<input class="field" id="ie-${I.day}-${j}-note" data-input="imp-ex" data-j="${j}" data-f="note" value="${esc(e.note)}"></label>
+        </div>`).join('') : ''}
+      <p class="sub" style="margin:0">Exercises sharing a letter (B1, B2) become a superset: done back to back, with the rest after the last one.</p>
+      ${msg}
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline" style="flex:1;height:50px" data-action="imp-back">Back</button>
+        <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-save" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : 'Save block'}</button>
+      </div>
+    </div>`;
+  }
+
+  // ---------- actions ----------
+  async function saveSet(ex, n, patch) {
+    const k = logKey(ex.id, S.week, n);
+    const prev = S.logs[k];
+    const row = { exercise_id: ex.id, week: S.week, set_number: n, weight: prev?.weight ?? null, reps: prev?.reps ?? null, rest_seconds: prev?.rest_seconds ?? null, done: prev?.done ?? false, ...patch };
+    S.logs[k] = { ...(prev || {}), ...row };
+    try {
+      const saved = await S.api.upsertLog(row);
+      S.logs[k] = saved;
+    } catch (e) {
+      if (prev) S.logs[k] = prev; else delete S.logs[k];
+      toast('Could not save: ' + (e.message || 'check your connection'));
+    }
+  }
+
+  async function logRow(ex, n) {
+    unlockAudio();
+    const st = currentStation(); if (!st || !ex) return;
+    const row = stationRows(st).find((r) => r.ex.id === ex.id && r.n === n); if (!row) return;
+    const k = logKey(ex.id, S.week, n);
+    const log = S.logs[k];
+    if (log?.done) { await saveSet(ex, n, { done: false }); render(); return; }
+    const info = lastInfo(ex);
+    const dr = S.drafts[k] || {};
+    const weight = num(dr.weight) ?? log?.weight ?? proposedWeight(ex, n, info) ?? null;
+    const reps = num(dr.reps) ?? log?.reps ?? lastSet(info, n)?.reps ?? null;
+    const rest = restAfter(st, row);
+    delete S.drafts[k];
+    const p = saveSet(ex, n, { weight, reps, rest_seconds: rest, done: true });
+    if (rest > 0) startTimer(rest); else if (S.timer.state !== 'idle') stopTimer();
+    render();
+    await p; render();
+  }
+
+  function finishToHome(msg) {
+    stopTimer(); keepAwake(false);
+    refreshWeek();
+    S.view = 'home'; S.overview = false; S.restOpen = false; S.timerEdit = false;
+    render(); window.scrollTo(0, 0);
+    if (msg) toast(msg);
+  }
+
+  function openWorkout(dayId, stIdx) {
+    S.dayId = dayId;
+    const sts = stationsFor(dayId);
+    if (stIdx === undefined) { const f = sts.findIndex((s) => !stationDone(s)); stIdx = f < 0 ? 0 : f; }
+    S.st = stIdx; S.overview = false; S.drafts = {}; S.restOpen = false; S.timerEdit = false; S.view = 'workout';
+    keepAwake(true); render(); window.scrollTo(0, 0);
+  }
+
+  async function onClick(ev) {
+    const el = ev.target.closest('[data-action]');
+    if (!el) return;
+    if (el.hasAttribute('disabled')) return;
+    const a = el.dataset.action;
+    if ((a === 'close-ov' || a === 'close-menu') && ev.target.closest('[data-stop]') && el.classList.contains('sheet-backdrop')) return;
+    const st = S.view === 'workout' ? currentStation() : null;
+    switch (a) {
+      case 'auth-mode': S.auth.mode = el.dataset.mode; S.auth.msg = null; render(); break;
+      case 'signout': S.menu = false; stopTimer(); await S.api.signOut(); if (S.api.demo) { await loadData(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
+      case 'menu': S.menu = true; render(); break;
+      case 'close-menu': S.menu = false; render(); break;
+      case 'tab-home': S.view = 'home'; S.menu = false; render(); window.scrollTo(0, 0); break;
+      case 'tab-progress': S.view = 'progress'; S.menu = false; render(); window.scrollTo(0, 0); break;
+      case 'prog-toggle': S.progOpen = S.progOpen === el.dataset.ex ? null : el.dataset.ex; render(); break;
+      case 'skip-week': S.manualWeek = S.week + 1; S.menu = false; refreshWeek(); render(); toast('Moved on to week ' + S.week); break;
+      case 'week': S.week = Math.min(Math.max(S.data.block.weeks, S.autoWeek), Math.max(1, S.week + Number(el.dataset.d))); S.openDay = undefined; render(); break;
+      case 'week-now': S.week = S.autoWeek; S.openDay = undefined; render(); break;
+      case 'week-now-workout': S.week = S.autoWeek; S.drafts = {}; S.restOverride = {}; render(); break;
+      case 'toggle-day': S.openDay = S.openDay === el.dataset.day ? null : el.dataset.day; render(); break;
+      case 'open-ex': openWorkout(el.dataset.day, stationIndexOf(el.dataset.day, el.dataset.ex)); break;
+      case 'open-day': openWorkout(el.dataset.day); break;
+      case 'go-home':
+        if (S.view === 'workout') { finishToHome(); break; }
+        S.menu = false; S.view = 'home'; S.imp.msg = null; render(); window.scrollTo(0, 0); break;
+      case 'go-import': S.menu = false; S.imp = { text: '', parsed: null, day: 0, weeks: 12, busy: false, msg: null, confirm: false }; S.view = 'import'; render(); window.scrollTo(0, 0); break;
+      case 'export': {
+        S.menu = false; render();
+        try {
+          const data = await S.api.exportAll();
+          const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...data }, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a'); link.href = url; link.download = 'workout-backup-' + todayISO() + '.json';
+          document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+        } catch (e) { toast('Export failed: ' + (e.message || 'error')); }
+        break;
+      }
+      case 'log': await logRow(exById(el.dataset.ex), Number(el.dataset.n)); break;
+      case 'done-set': {
+        const rows = stationRows(st); const i = currentRowIdx(rows);
+        if (i >= 0) { await logRow(rows[i].ex, rows[i].n); const c = document.querySelector('.set.current'); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        break;
+      }
+      case 'rest': {
+        const ex = exById(el.dataset.ex); const n = Number(el.dataset.n);
+        const k = logKey(ex.id, S.week, n);
+        S.restOverride[k] = Math.max(0, Math.min(900, restFor(ex, n) + Number(el.dataset.d)));
+        if (S.logs[k]?.done) saveSet(ex, n, { rest_seconds: S.restOverride[k] });
+        render(); break;
+      }
+      case 'rest-toggle': S.restOpen = !S.restOpen; render(); break;
+      case 'timer-edit': S.timerEdit = true; render(); break;
+      case 't-adj': {
+        const d = Number(el.dataset.d);
+        if (S.timerEdit) { S.timerEdit = false; }
+        if (S.timer.state === 'running') { S.timer.end = Math.max(Date.now() + 1000, S.timer.end + d * 1000); updateTimerDom(); break; }
+        const p = restPoint();
+        if (p) { const k = logKey(p.row.ex.id, S.week, p.row.n); S.restOverride[k] = Math.max(0, Math.min(900, p.secs + d)); }
+        if (S.timer.state === 'go') S.timer.state = 'idle';
+        render(); break;
+      }
+      case 't-main':
+        unlockAudio(); S.timerEdit = false;
+        if (S.timer.state === 'running') { stopTimer(); render(); }
+        else { const secs = idleTimerSeconds(); if (secs > 0) startTimer(secs); render(); }
+        break;
+      case 'prev': if (S.st > 0) { S.st--; S.restOpen = false; S.timerEdit = false; render(); window.scrollTo(0, 0); } break;
+      case 'next': {
+        const sts = stationsFor(S.dayId);
+        if (S.st < sts.length - 1) { S.st++; S.restOpen = false; S.timerEdit = false; render(); window.scrollTo(0, 0); }
+        else { S.view = 'summary'; S.overview = false; render(); window.scrollTo(0, 0); }
+        break;
+      }
+      case 'summary-back': S.view = 'workout'; { const sts = stationsFor(S.dayId); const f = sts.findIndex((s) => !stationDone(s)); if (f >= 0) S.st = f; } render(); window.scrollTo(0, 0); break;
+      case 'summary-done': finishToHome('Workout saved'); break;
+      case 'open-ov': S.overview = true; render(); break;
+      case 'close-ov': S.overview = false; render(); break;
+      case 'jump': S.st = Number(el.dataset.i); S.overview = false; S.restOpen = false; S.timerEdit = false; render(); window.scrollTo(0, 0); break;
+      case 'copy-prompt':
+        try { await navigator.clipboard.writeText(AI_PROMPT); toast('Prompt copied'); }
+        catch (e) { S.imp.text = AI_PROMPT; render(); toast('Copy failed: the prompt is in the box below instead'); }
+        break;
+      case 'parse': {
+        const p = parseProgramme(S.imp.text);
+        if (!p.days.length || !p.days.some((d) => d.exercises.length)) { S.imp.msg = { type: 'err', text: 'No exercises found. Each exercise line needs: code | name | sets | reps.' }; render(); break; }
+        S.imp.parsed = p; S.imp.day = 0; S.imp.msg = null; render(); window.scrollTo(0, 0); break;
+      }
+      case 'imp-day': S.imp.day = Number(el.dataset.i); render(); break;
+      case 'imp-del': S.imp.parsed.days[S.imp.day].exercises.splice(Number(el.dataset.j), 1); render(); break;
+      case 'imp-back': S.imp.parsed = null; S.imp.msg = null; render(); break;
+      case 'imp-cancel': S.imp.confirm = false; render(); break;
+      case 'imp-save':
+        if (!S.imp.parsed.days.some((d) => d.exercises.length)) { S.imp.msg = { type: 'err', text: 'Add at least one exercise.' }; render(); break; }
+        if (S.data.block) { S.imp.confirm = true; S.imp.msg = null; render(); window.scrollTo(0, 0); break; }
+        // falls through when there is no current block
+      case 'imp-commit': {
+        const I = S.imp, P = I.parsed;
+        const weeks = Math.min(52, Math.max(1, parseInt(I.weeks, 10) || 12));
+        I.busy = true; I.msg = null; render();
+        try {
+          await S.api.saveBlock({ name: P.name || 'Block', start_date: todayISO(), weeks, days: P.days.filter((d) => d.exercises.length) });
+          await loadData();
+          S.view = 'home'; render(); toast('Block saved');
+        } catch (e) { I.msg = { type: 'err', text: 'Could not save: ' + (e.message || 'error') }; render(); }
+        I.busy = false;
+        break;
+      }
+    }
+  }
+
+  function onInput(ev) {
+    const el = ev.target; const kind = el.dataset && el.dataset.input; if (!kind) return;
+    if (kind === 'weight' || kind === 'reps') {
+      const k = logKey(el.dataset.ex, S.week, Number(el.dataset.n));
+      S.drafts[k] = { ...(S.drafts[k] || {}), [kind]: el.value };
+    } else if (kind === 'imp-text') S.imp.text = el.value;
+    else if (kind === 'imp-name') S.imp.parsed.name = el.value;
+    else if (kind === 'imp-weeks') S.imp.weeks = el.value;
+    else if (kind === 'imp-ex') {
+      const e = S.imp.parsed.days[S.imp.day].exercises[Number(el.dataset.j)];
+      const f = el.dataset.f;
+      if (f === 'sets') { const s = Math.min(20, Math.max(1, parseInt(el.value, 10) || 1)); e.sets = s; e.rest_seconds = parseRestList(e.rest_seconds.map(fmt).join(','), s); }
+      else if (f === 'rest') e.rest_seconds = parseRestList(el.value, e.sets);
+      else e[f] = el.value;
+    }
+  }
+
+  // Saving an already-ticked set when its numbers are edited afterwards.
+  function onChange(ev) {
+    const el = ev.target; const kind = el.dataset && el.dataset.input;
+    if (kind === 'imp-ex' && (el.dataset.f === 'sets' || el.dataset.f === 'rest')) { render(); return; }
+    if (kind !== 'weight' && kind !== 'reps') return;
+    const ex = exById(el.dataset.ex); if (!ex) return;
+    const n = Number(el.dataset.n); const k = logKey(ex.id, S.week, n);
+    if (S.logs[k]?.done) { saveSet(ex, n, { [kind]: num(el.value) }).then(() => { delete S.drafts[k]; }); }
+  }
+
+  // Typed rest time: commit when the box loses focus or on Enter/Done.
+  document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'timer-input' && S.timerEdit) applyTimerInput(ev.target.value); });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.target && ev.target.id === 'timer-input') {
+      if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
+      else if (ev.key === 'Escape') { S.timerEdit = false; render(); }
+    }
+  });
+
+  async function onSubmit(ev) {
+    const form = ev.target.closest('form[data-form]'); if (!form) return;
+    ev.preventDefault();
+    const f = new FormData(form); const mode = form.dataset.form; const A = S.auth;
+    A.busy = true; A.msg = null; render();
+    try {
+      if (mode === 'signin') { await S.api.signIn(String(f.get('email')).trim(), String(f.get('password'))); await afterLogin(); }
+      else if (mode === 'create') {
+        if (f.get('password') !== f.get('password2')) throw new Error('Passwords do not match.');
+        if (String(f.get('password')).length < 10) throw new Error('Use at least 10 characters.');
+        const sess = await S.api.signUp(String(f.get('email')).trim(), String(f.get('password')), String(f.get('name') || '').trim());
+        if (sess) await afterLogin();
+        else { A.mode = 'signin'; A.msg = { type: 'ok', text: 'Check your email and click the confirmation link, then sign in.' }; }
+      } else if (mode === 'forgot') {
+        await S.api.resetPassword(String(f.get('email')).trim());
+        A.msg = { type: 'ok', text: 'If that email has an account, a reset link is on its way.' };
+      } else if (mode === 'newpw') {
+        await S.api.updatePassword(String(f.get('password')));
+        A.mode = 'signin'; await afterLogin(); toast('Password updated');
+      }
+    } catch (e) { A.msg = { type: 'err', text: e.message || 'Something went wrong.' }; }
+    A.busy = false; render();
+  }
+
+  async function afterLogin() {
+    S.view = 'loading'; render();
+    try { await loadData(); S.view = 'home'; }
+    catch (e) { S.view = 'auth'; S.auth.msg = { type: 'err', text: 'Signed in, but loading failed: ' + (e.message || 'error') }; }
+  }
+
+  document.addEventListener('click', onClick);
+  document.addEventListener('input', onInput);
+  document.addEventListener('change', onChange);
+  document.addEventListener('submit', onSubmit);
+
+  // ---------- start ----------
+  (async function boot() {
+    render();
+    if (!CONFIGURED && !params.has('demo') && CFG.demo !== true) { S.view = 'setup'; render(); return; }
+    if (!DEMO && !window.supabase) { S.view = 'setup'; render(); toast('Could not load Supabase library. Check your connection.'); return; }
+    S.api = DEMO ? demoApi() : supabaseApi();
+    let recovering = /type=recovery/.test(location.hash);
+    S.api.onAuth((ev) => {
+      if (ev === 'PASSWORD_RECOVERY') { recovering = true; S.auth.mode = 'newpw'; S.view = 'auth'; render(); }
+    });
+    try {
+      S.session = await S.api.session();
+      if (recovering) { S.auth.mode = 'newpw'; S.view = 'auth'; }
+      else if (S.session) { await afterLogin(); }
+      else S.view = 'auth';
+    } catch (e) { S.view = 'auth'; S.auth.msg = { type: 'err', text: e.message || 'Could not reach the server.' }; }
+    render();
+  })();
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
