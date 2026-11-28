@@ -144,8 +144,8 @@ My programme:
       async session() { return chk(await sb.auth.getSession()).session; },
       onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
       async signIn(email, password) { chk(await sb.auth.signInWithPassword({ email, password })); },
-      async signUp(email, password, firstName) {
-        const d = chk(await sb.auth.signUp({ email, password, options: { data: { first_name: firstName }, emailRedirectTo: location.origin + location.pathname } }));
+      async signUp(email, password, firstName, username) {
+        const d = chk(await sb.auth.signUp({ email, password, options: { data: { first_name: firstName, username }, emailRedirectTo: location.origin + location.pathname } }));
         return d.session;
       },
       async signOut() { await sb.auth.signOut(); },
@@ -559,9 +559,10 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     } finally { flushing = false; }
     if (!offlineStill) S.offline = false;
     if (changed) { saveCache(); render(); if (!S.queue.length) toast('All changes synced'); }
+    if (!offlineStill) retrySocial();
     scheduleFlush();
   }
-  window.addEventListener('online', () => { flushQueue(); });
+  window.addEventListener('online', () => { flushQueue(); retrySocial(); });
   let cacheTimer = null;
   function saveCache() {
     if (!S.api || !S.data || !S.data.block || !S.uid) return;
@@ -721,6 +722,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (S.view === 'workout') { keepAwake(true); updateTimerDom(); }
+    retrySocial();
   });
 
   // ---------- render ----------
@@ -774,6 +776,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         </div>
         <form class="form" data-form="${mode}">
           ${mode === 'create' ? '<label>First name<input class="field" id="f-name" name="name" autocomplete="given-name" value="' + esc(S.auth.vals?.name || '') + '" required></label>' : ''}
+          ${mode === 'create' ? '<label>Username<input class="field" id="f-username" name="username" autocapitalize="none" autocomplete="username" spellcheck="false" placeholder="e.g. rafi" value="' + esc(S.auth.vals?.username || '') + '" required><span class="sub" style="font-weight:400">Friends use this to send you workouts. 3 to 20 lowercase letters, numbers or _.</span></label>' : ''}
           <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" value="${esc(S.auth.vals?.email || '')}" required></label>
           <label>Password<span class="pw-box"><input class="field" id="f-pw" type="${S.auth.showPw ? 'text' : 'password'}" name="password" minlength="${mode === 'create' ? 10 : 1}" autocomplete="${mode === 'create' ? 'new-password' : 'current-password'}" ${mode === 'create' ? 'placeholder="At least 10 characters"' : ''} value="${esc(S.auth.vals?.pw || '')}" required><button type="button" class="btn btn-ghost" data-action="pw-toggle" aria-pressed="${!!S.auth.showPw}">${S.auth.showPw ? 'Hide' : 'Show'}</button></span></label>
           ${mode === 'create' ? '<label>Confirm password<input class="field" id="f-pw2" type="password" name="password2" autocomplete="new-password" value="' + esc(S.auth.vals?.pw2 || '') + '" required></label>' : ''}
@@ -825,7 +828,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const unread = sharing ? (so.shares || []).length : 0;
     const canSkip = b && S.week === S.autoWeek && S.data.days.some((d) => dayStarted(d.id, S.week)) && !weekComplete(S.week);
     const item = (action, icon, label, on, extra) => `<button class="nav-item ${on ? 'on' : ''}" data-action="${action}" ${on ? 'aria-current="page"' : ''}>${icon}<span>${label}</span>${extra || ''}</button>`;
-    const who = so && so.profile ? `@${esc(so.profile.username)}` : 'Your account';
+    const who = so && so.profile ? `@${esc(so.profile.username)}` : (sharing ? 'Choose a username' : 'Your account');
     return `<div class="drawer-backdrop ${anim ? 'anim' : ''}" data-action="close-menu">
       <nav class="drawer ${anim ? 'anim' : ''}" role="dialog" aria-modal="true" aria-label="Menu" data-stop="1">
         <div class="drawer-top">
@@ -841,7 +844,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
           <span class="nav-label">Programme</span>
           ${b ? item('go-edit', ICON.pencil, 'Edit this programme', false) : ''}
           ${item('go-new', ICON.plus, 'New programme', false)}
-          ${b && sharing ? item('go-share', ICON.send, 'Send a workout to a friend', false) : ''}
+          ${b ? item('go-share', ICON.send, 'Send a workout to a friend', false) : ''}
           ${canSkip ? item('skip-week', ICON.fwd, `Skip to week ${S.week + 1}`, false) : ''}
         </div>
         <div class="nav-group">
@@ -924,6 +927,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         </div>
       </header>
       <div class="content with-tabbar">${demoNote}${syncBar()}
+        ${S.social && S.social.enabled && !S.social.profile ? `<div class="card"><b style="font-size:17px">Choose your username</b><span class="sub" style="font-size:14px">Friends use it to send you workouts. It takes a few seconds.</span><button class="btn btn-primary btn-block" data-action="tab-shared">Choose a username</button></div>` : ''}
         ${editing ? `<div class="banner" role="status"><span>Viewing week ${S.week}. Changes go into week ${S.week}.</span><button class="btn btn-outline" data-action="week-now">Back to week ${S.autoWeek}</button></div>` : ''}
         ${finished && !editing ? `<div class="card"><b style="font-size:16px">Your ${b.weeks}-week block is finished</b><span class="sub" style="font-size:14px">Load your coach's next block, or keep logging here as extra weeks. Nothing gets overwritten.</span><button class="btn btn-primary" data-action="go-import">Load next block</button></div>` : ''}
         <h1 class="display" style="font-size:26px">${editing ? 'Week ' + S.week + ' workouts' : 'Workouts this week'}</h1>
@@ -1207,9 +1211,32 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       const r = await S.api.myProfile();
       if (r.missing) { S.social = { enabled: false }; return; }
       S.social = { enabled: true, profile: r.profile, shares: [], people: {}, msg: null, busy: false };
-      if (!r.profile) { const meta = await S.api.userMeta(); S.social.suggestName = String(meta.first_name || '').trim(); }
+      if (!r.profile) {
+        const meta = await S.api.userMeta();
+        S.social.suggestName = String(meta.first_name || '').trim();
+        const wanted = cleanUsername(meta.username);
+        if (/^[a-z0-9_]{3,20}$/.test(wanted)) {
+          try { S.social.profile = await S.api.createProfile(wanted, S.social.suggestName); }
+          catch (e) {
+            S.social.draftName = wanted;
+            S.social.msg = { type: 'err', text: /duplicate|23505|unique/i.test(String(e.message || e.code)) ? `Someone took @${wanted} before you confirmed your email. Pick another username.` : friendlyError(e) };
+          }
+        }
+      }
       await refreshShares();
-    } catch (e) { S.social = { enabled: false }; }
+    } catch (e) {
+      console.warn('Sharing failed to load', e);
+      S.social = isNetworkError(e) ? null : { enabled: false, error: friendlyError(e) };
+    }
+  }
+  // Sharing loads after the workouts. If it was skipped (opened with no signal) or failed, try again.
+  let socialTry = 0;
+  async function retrySocial() {
+    if (!S.api || S.api.demo || !S.uid || S.offline || (S.social && S.social.enabled)) return;
+    if (Date.now() - socialTry < 20000) return;
+    socialTry = Date.now();
+    await loadSocial();
+    if (S.social && S.social.enabled && ['home', 'progress', 'account'].includes(S.view)) render();
   }
   async function refreshShares() {
     const so = S.social; if (!so || !so.enabled) return;
@@ -1776,7 +1803,12 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       }
       case 'go-share':
         S.menu = false;
-        if (!S.social || !S.social.enabled) { toast('Sharing is not set up yet. Run supabase/social.sql (see README).'); break; }
+        if (!S.social || !S.social.enabled) {
+          if (S.offline || !navigator.onLine) { toast('Sharing needs signal. Try again when you are online.'); render(); break; }
+          toast('Connecting to sharing...'); render(); socialTry = 0; await retrySocial();
+          if (!S.social || !S.social.enabled) { toast(S.social && S.social.error ? 'Sharing could not load: ' + S.social.error : 'Sharing is not set up yet. Run supabase/social.sql (see README).'); render(); break; }
+          if (!S.social.profile) { S.view = 'shared'; render(); toast('Choose a username first'); break; }
+        }
         if (!S.social.profile) { S.view = 'shared'; render(); toast('Choose a username first'); break; }
         S.share = { what: S.dayId && S.view === 'workout' ? S.dayId : 'all', to: '', msg: null, busy: false };
         S.view = 'share'; render(); window.scrollTo(0, 0); break;
@@ -1977,14 +2009,16 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const form = ev.target.closest('form[data-form]'); if (!form) return;
     ev.preventDefault();
     const f = new FormData(form); const mode = form.dataset.form; const A = S.auth;
-    A.vals = { name: f.get('name') || '', email: f.get('email') || '', pw: f.get('password') || '', pw2: f.get('password2') || '' };
+    A.vals = { name: f.get('name') || '', username: f.get('username') || '', email: f.get('email') || '', pw: f.get('password') || '', pw2: f.get('password2') || '' };
     A.busy = true; A.msg = null; render();
     try {
       if (mode === 'signin') { await S.api.signIn(String(f.get('email')).trim(), String(f.get('password'))); await afterLogin(); }
       else if (mode === 'create') {
         if (f.get('password') !== f.get('password2')) throw new Error('Passwords do not match.');
         if (String(f.get('password')).length < 10) throw new Error('Use at least 10 characters.');
-        const sess = await S.api.signUp(String(f.get('email')).trim(), String(f.get('password')), String(f.get('name') || '').trim());
+        const uname = cleanUsername(f.get('username'));
+        if (!/^[a-z0-9_]{3,20}$/.test(uname)) throw new Error('Pick a username: 3 to 20 lowercase letters, numbers or _.');
+        const sess = await S.api.signUp(String(f.get('email')).trim(), String(f.get('password')), String(f.get('name') || '').trim(), uname);
         if (sess) await afterLogin();
         else { A.mode = 'signin'; A.msg = { type: 'ok', text: 'Check your email and click the confirmation link, then sign in.' }; }
       } else if (mode === 'forgot') {
