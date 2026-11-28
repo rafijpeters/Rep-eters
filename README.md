@@ -68,7 +68,17 @@ Open the site, create your account, confirm the email, then **Share → Add to H
 
 ---
 
-## Loading a new block (every 12 weeks)
+## Setting up a programme
+
+Menu (⋯) → **New programme…** gives three options:
+
+- **Build it yourself:** add days and exercises in the app. The exercise box suggests popular exercises as you type, or type any name. Use **Superset with above** to pair exercises (B1, B2).
+- **Paste from AI:** see below.
+- **Upload a spreadsheet:** a CSV or Excel file with the columns `day, code, exercise, sets, reps, tempo, rest, note`. Download the template from that screen.
+
+Menu → **Edit this programme** changes the current programme in place: rename, add, remove or reorder exercises and days. Your history is kept, except for exercises you remove (the app warns you first).
+
+## Loading a new block from AI (every 12 weeks)
 
 1. Home → **Load a new 12-week block** → **Copy AI prompt**.
 2. Paste the prompt into Claude or ChatGPT, then paste (or screenshot) your programme from TrueCoach underneath.

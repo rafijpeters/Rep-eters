@@ -195,3 +195,15 @@ details.coach-note:not([open]) summary { white-space: nowrap; overflow: hidden; 
 .imp-head { display: flex; gap: 8px; align-items: flex-start; }
 .ss-title b { font-size: 17px; }
 .ss-title .badge { width: 30px; height: 30px; font-size: 12px; }
+
+/* v4: programme menu and editor */
+.choice { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 4px; min-height: 72px; }
+.choice b { font-size: 17px; }
+.choice span { font-size: 14px; color: var(--muted); line-height: 1.4; }
+.choice:hover { border-color: #AFC0EC; }
+.choice:focus-visible { outline: 3px solid #9DB4F0; outline-offset: 2px; }
+.imp-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid #EEF0F3; padding-top: 6px; }
+.imp-tools .icon-btn { color: var(--muted); }
+.imp-tools .icon-btn[disabled] { opacity: 0.35; cursor: default; }
+.imp-tools .btn-ghost { padding: 0 6px; font-size: 14px; }
+.imp-ex.ss-linked { border-left: 3px solid var(--accent); margin-top: -6px; }

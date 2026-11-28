@@ -26,6 +26,8 @@
     clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5A6170" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M10 2h4"/></svg>',
     more: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
     chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+    up: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>',
+    trash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
     close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     logo: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>'
   };
@@ -142,6 +144,23 @@ My programme:
         })));
         if (rows.length) chk(await sb.from('exercises').insert(rows));
       },
+      async saveEdits(blockId, p, removedDayIds, removedExIds) {
+        chk(await sb.from('blocks').update({ name: p.name, weeks: p.weeks }).eq('id', blockId));
+        if (removedExIds.length) chk(await sb.from('exercises').delete().in('id', removedExIds));
+        if (removedDayIds.length) chk(await sb.from('days').delete().in('id', removedDayIds));
+        for (let i = 0; i < p.days.length; i++) {
+          const d = p.days[i];
+          let dayId = d.id;
+          if (dayId) chk(await sb.from('days').update({ name: d.name, position: i }).eq('id', dayId));
+          else dayId = chk(await sb.from('days').insert({ block_id: blockId, position: i, name: d.name }).select().single()).id;
+          for (let j = 0; j < d.exercises.length; j++) {
+            const e = d.exercises[j];
+            const row = { day_id: dayId, position: j, code: e.code, section: e.section || '', name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds };
+            if (e.id) chk(await sb.from('exercises').update(row).eq('id', e.id));
+            else chk(await sb.from('exercises').insert(row));
+          }
+        }
+      },
       async upsertLog(l) {
         return chk(await sb.from('set_logs').upsert(l, { onConflict: 'exercise_id,week,set_number' }).select().single());
       },
@@ -185,6 +204,24 @@ My programme:
         return JSON.parse(JSON.stringify({ block, ...blockData(block), prev: { exercises: prev.exercises, logs: prev.logs } }));
       },
       async saveBlock(p) { db.blocks.forEach((b) => { b.active = false; }); insertBlock(db, p); save(db); },
+      async saveEdits(blockId, p, removedDayIds, removedExIds) {
+        const b = db.blocks.find((x) => x.id === blockId); if (b) { b.name = p.name; b.weeks = p.weeks; }
+        const goneDays = new Set(removedDayIds);
+        const goneEx = new Set(removedExIds.concat(db.exercises.filter((e) => goneDays.has(e.day_id)).map((e) => e.id)));
+        db.set_logs = db.set_logs.filter((l) => !goneEx.has(l.exercise_id));
+        db.exercises = db.exercises.filter((e) => !goneEx.has(e.id));
+        db.days = db.days.filter((d) => !goneDays.has(d.id));
+        p.days.forEach((d, i) => {
+          let day = d.id && db.days.find((x) => x.id === d.id);
+          if (day) { day.name = d.name; day.position = i; } else { day = { id: uid(), block_id: blockId, position: i, name: d.name }; db.days.push(day); }
+          d.exercises.forEach((e, j) => {
+            const row = { day_id: day.id, position: j, code: e.code, section: e.section || '', name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds.slice() };
+            const ex = e.id && db.exercises.find((x) => x.id === e.id);
+            if (ex) Object.assign(ex, row); else db.exercises.push({ id: uid(), ...row });
+          });
+        });
+        save(db);
+      },
       async upsertLog(l) {
         let row = db.set_logs.find((x) => x.exercise_id === l.exercise_id && x.week === l.week && x.set_number === l.set_number);
         if (row) Object.assign(row, l, { logged_at: new Date().toISOString() });
@@ -352,6 +389,18 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     refreshWeek();
   }
 
+  // Turn low-level errors into something a person can act on.
+  function friendlyError(e) {
+    const m = String((e && (e.message || e.error_description)) || e || '');
+    if (/type error|load failed|failed to fetch|networkerror|network request failed/i.test(m)) return "Couldn't reach the server. Check your internet connection and try again. If it keeps happening, the key in config.js may be wrong.";
+    if (/invalid login credentials/i.test(m)) return 'That email and password don\'t match. Check for typos, or use Forgot password.';
+    if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the email we sent and tap the link.';
+    if (/rate limit|too many/i.test(m)) return 'Too many attempts or emails in a short time. Wait a few minutes and try again.';
+    if (/already registered|already exists/i.test(m)) return 'An account with that email already exists. Sign in instead, or use Forgot password.';
+    if (/password should be|weak password/i.test(m)) return 'That password is too weak. Use at least 10 characters.';
+    return m || 'Something went wrong. Please try again.';
+  }
+
   function toast(msg) { S.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 3200); }
 
   // ---------- timer, sound, wake lock ----------
@@ -471,10 +520,10 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
           <button class="btn ${mode === 'create' ? 'on' : ''}" data-action="auth-mode" data-mode="create" aria-pressed="${mode === 'create'}">Create account</button>
         </div>
         <form class="form" data-form="${mode}">
-          ${mode === 'create' ? '<label>First name<input class="field" id="f-name" name="name" autocomplete="given-name" required></label>' : ''}
-          <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" required></label>
-          <label>Password<input class="field" id="f-pw" type="password" name="password" minlength="${mode === 'create' ? 10 : 1}" autocomplete="${mode === 'create' ? 'new-password' : 'current-password'}" ${mode === 'create' ? 'placeholder="At least 10 characters"' : ''} required></label>
-          ${mode === 'create' ? '<label>Confirm password<input class="field" id="f-pw2" type="password" name="password2" autocomplete="new-password" required></label>' : ''}
+          ${mode === 'create' ? '<label>First name<input class="field" id="f-name" name="name" autocomplete="given-name" value="' + esc(S.auth.vals?.name || '') + '" required></label>' : ''}
+          <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" value="${esc(S.auth.vals?.email || '')}" required></label>
+          <label>Password<input class="field" id="f-pw" type="password" name="password" minlength="${mode === 'create' ? 10 : 1}" autocomplete="${mode === 'create' ? 'new-password' : 'current-password'}" ${mode === 'create' ? 'placeholder="At least 10 characters"' : ''} value="${esc(S.auth.vals?.pw || '')}" required></label>
+          ${mode === 'create' ? '<label>Confirm password<input class="field" id="f-pw2" type="password" name="password2" autocomplete="new-password" value="' + esc(S.auth.vals?.pw2 || '') + '" required></label>' : ''}
           ${msg}
           <button class="btn btn-primary btn-block" type="submit" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Please wait…' : (mode === 'create' ? 'Create account' : 'Sign in')}</button>
           ${mode === 'signin' ? '<button type="button" class="btn btn-ghost" data-action="auth-mode" data-mode="forgot">Forgot password?</button>' : '<p class="sub" style="text-align:center;margin:0">We\'ll email you a link to confirm your address.</p>'}
@@ -482,7 +531,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     } else if (mode === 'forgot') {
       form = `<form class="form" data-form="forgot">
           <h2 style="font-size:20px">Reset your password</h2>
-          <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" required></label>
+          <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" value="${esc(S.auth.vals?.email || '')}" required></label>
           ${msg}
           <button class="btn btn-primary btn-block" type="submit" ${a.busy ? 'disabled' : ''}>Send reset link</button>
           <button type="button" class="btn btn-ghost" data-action="auth-mode" data-mode="signin">Back to sign in</button>
@@ -516,7 +565,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       <div class="sheet" role="dialog" aria-modal="true" aria-label="Menu" data-stop="1">
         <div class="topbar-row"><h2 class="display" style="font-size:22px">Menu</h2><button class="icon-btn" data-action="close-menu" aria-label="Close">${ICON.close}</button></div>
         ${canSkip ? `<button class="btn btn-outline btn-block" data-action="skip-week">Move on to week ${S.week + 1} without finishing week ${S.week}</button>` : ''}
-        <button class="btn btn-outline btn-block" data-action="go-import">Load a new 12-week block</button>
+        ${b ? '<button class="btn btn-outline btn-block" data-action="go-edit">Edit this programme</button>' : ''}
+        <button class="btn btn-outline btn-block" data-action="go-new">New programme…</button>
         <button class="btn btn-outline btn-block" data-action="export">Export my data (backup file)</button>
         <button class="btn btn-outline btn-block" data-action="signout">${S.api.demo ? 'Reset demo data' : 'Sign out'}</button>
       </div></div>`;
@@ -536,8 +586,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       return `<header class="topbar"><div class="topbar-row"><span class="eyebrow">${esc(APP_NAME)}</span>${menuBtn}</div></header>
         <div class="content">${demoNote}
           <h1 class="display" style="font-size:26px">No programme yet</h1>
-          <p class="sub" style="font-size:15px;margin:0">Load your coach's 12-week block to get started.</p>
-          <button class="btn btn-primary btn-block" data-action="go-import">Load programme</button>
+          <p class="sub" style="font-size:15px;margin:0">Build it yourself, paste it from AI, or upload a spreadsheet.</p>
+          <button class="btn btn-primary btn-block" data-action="go-new">Set up my programme</button>
         </div>${menuSheet()}`;
     }
     if (S.openDay === undefined) {
@@ -781,18 +831,152 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       </nav>`;
   }
 
+  // ---------- programme flows: menu, build/edit, AI text, CSV/Excel ----------
+  function newImp(mode) { return { mode, text: '', parsed: null, day: 0, weeks: 12, busy: false, msg: null, confirm: null, removedDays: [], removedEx: [] }; }
+  function nextCode(exs) {
+    let max = 64;
+    exs.forEach((e) => { const c = String(e.code || '').trim().toUpperCase(); const L = c.match(/^([A-Z])/); if (L) max = Math.max(max, L[1].charCodeAt(0)); });
+    return String.fromCharCode(Math.min(90, max + 1));
+  }
+  function blankExercise(exs) { return { code: nextCode(exs || []), name: '', sets: 3, reps: '8-12', tempo: '', note: '', section: '', rest_seconds: [DEFAULT_REST, DEFAULT_REST, DEFAULT_REST] }; }
+  function draftFromData() {
+    const b = S.data.block;
+    return {
+      name: b.name, warnings: [],
+      days: S.data.days.map((d) => ({
+        id: d.id, name: d.name,
+        exercises: dayExercises(d.id).map((e) => ({
+          id: e.id, code: e.code || '', name: e.name, sets: e.sets, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', section: e.section || '',
+          rest_seconds: e.rest_seconds && e.rest_seconds.length ? e.rest_seconds.slice() : parseRestList('', e.sets)
+        }))
+      }))
+    };
+  }
+
+  // Popular exercises offered as suggestions while typing. Any name can still be typed.
+  const EXERCISE_LIBRARY = [
+    'Warm Up', 'Rowing Machine', 'Ski Erg', 'Assault Bike',
+    'Barbell Back Squat', 'Front Squat', 'Goblet Squat', 'Hack Squat', 'Leg Press', 'Bulgarian Split Squat', 'Barbell FFE Split Squat',
+    'Walking Lunge', 'Reverse Lunge', 'Step Up', 'Romanian Deadlift', 'Conventional Deadlift', 'Trap Bar Deadlift', 'Sumo Deadlift',
+    'Hip Thrust', 'Glute Bridge', 'Lying Hamstring Curl', 'Seated Hamstring Curl', 'Leg Extension', 'Nordic Hamstring Curl',
+    'Standing Calf Raise', 'Seated Calf Raise', 'Back Extension',
+    'Barbell Bench Press', 'Incline Barbell Bench Press', 'DB Bench Press', 'Incline DB Bench Press', 'Decline Bench Press', 'Push Up', 'Dips',
+    'Overhead Press', 'Seated DB Shoulder Press', 'Arnold Press', 'Landmine Press', 'Cable Fly', 'DB Fly', 'Pec Deck',
+    'Standing Dumbbell Lateral Raise', 'Cable Lateral Raise', 'Front Raise',
+    'Pull Up', 'Chin Up', 'Neutral Grip Pull Up', 'Lat Pulldown', 'Wide Grip Lat Pulldown', 'Close Grip Lat Pulldown',
+    'Barbell Row', 'Pendlay Row', 'Chest Supported DB Row', 'Single Arm DB Row', 'Seated Cable Row', 'T-Bar Row',
+    'Face Pull', 'Rear Delt DB Fly', 'Reverse Pec Deck', 'Straight Arm Pulldown', 'Shrug',
+    'Barbell Curl', 'EZ Bar Curl', 'DB Curl', 'Hammer Curl', 'Incline Bench DB Curl', 'Preacher Curl', 'Cable Curl',
+    'Tricep Pushdown', 'Overhead Tricep Extension', 'Skullcrusher', 'Incline Bench Skullcrusher', 'Close Grip Bench Press',
+    'Plank', 'Side Plank', 'Hanging Leg Raise', 'Cable Crunch', 'Ab Wheel Rollout', 'Pallof Press', 'Dead Bug', "Farmer's Carry", 'Russian Twist'
+  ];
+
+  const CSV_TEMPLATE = [
+    'day,code,exercise,sets,reps,tempo,rest,note',
+    'Full Body 1,A,Barbell Back Squat,4,6-8,3010,2:30,Brace before each rep',
+    'Full Body 1,B1,Romanian Deadlift,3,8-10,,0:00,Straight into B2',
+    'Full Body 1,B2,Walking Lunge,3,10 e/s,,1:30,Rest after B2',
+    'Full Body 2,A,Barbell Bench Press,4,6-8,,2:30,',
+    'Full Body 2,B,Pull Up,3,8-10,,2:00,'
+  ].join('\n') + '\n';
+
+  // CSV with quotes and commas inside quotes.
+  function parseCsvRows(text) {
+    const rows = []; let row = [], cell = '', q = false;
+    text = String(text || '').replace(/^﻿/, '');
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (c === '"') q = false;
+        else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === ',' || c === ';' || c === '\t') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+  }
+  function parseCsvProgramme(text, fileName) {
+    const rows = parseCsvRows(text);
+    if (!rows.length) return { error: 'The file is empty.' };
+    const head = rows[0].map((h) => String(h).trim().toLowerCase());
+    const col = (...names) => head.findIndex((h) => names.includes(h));
+    const ci = { day: col('day', 'session', 'workout'), code: col('code', 'order', 'id'), name: col('exercise', 'name', 'exercise name'), sets: col('sets'), reps: col('reps', 'rep range'), tempo: col('tempo'), rest: col('rest', 'rest (m:ss)'), note: col('note', 'notes', 'coach note'), section: col('section') };
+    if (ci.name < 0 || ci.sets < 0) return { error: 'The first row needs column headings, including "exercise" and "sets". Download the template to see the layout.' };
+    const res = { name: (fileName || '').replace(/\.[^.]+$/, ''), days: [], warnings: [] };
+    const byName = {};
+    rows.slice(1).forEach((r, i) => {
+      const get = (k) => (ci[k] >= 0 ? String(r[ci[k]] ?? '').trim() : '');
+      const name = get('name');
+      if (!name) { res.warnings.push('Row ' + (i + 2) + ' skipped: no exercise name'); return; }
+      const dayName = get('day') || 'Day 1';
+      if (!byName[dayName]) { byName[dayName] = { name: dayName, exercises: [] }; res.days.push(byName[dayName]); }
+      const day = byName[dayName];
+      const sets = Math.min(20, Math.max(1, parseInt(get('sets'), 10) || 3));
+      day.exercises.push({ code: get('code') || nextCode(day.exercises), name, sets, reps: get('reps'), tempo: get('tempo'), note: get('note'), section: get('section'), rest_seconds: parseRestList(get('rest'), sets) });
+    });
+    if (!res.days.length) return { error: 'No exercises found in the file.' };
+    return { parsed: res };
+  }
+  function loadScript(src) {
+    return new Promise((resolve, reject) => { const s = document.createElement('script'); s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load the Excel reader. Save the file as CSV and try again.')); document.head.appendChild(s); });
+  }
+  async function handleSheetFile(file) {
+    const I = S.imp; I.msg = null;
+    try {
+      let text;
+      if (/\.xlsx?$/i.test(file.name)) {
+        if (!window.XLSX) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+        const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        text = window.XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]]);
+      } else text = await file.text();
+      const r = parseCsvProgramme(text, file.name);
+      if (r.error) { I.msg = { type: 'err', text: r.error }; render(); return; }
+      I.parsed = r.parsed; I.day = 0; render(); window.scrollTo(0, 0);
+    } catch (e) { I.msg = { type: 'err', text: friendlyError(e) }; render(); }
+  }
+
+  function impHeader(eyebrow, title) {
+    return `<header class="topbar"><div class="topbar-row">
+        <button class="icon-btn" data-action="go-home" aria-label="Back to workouts">${ICON.back}</button>
+        <div style="flex:1;min-width:0"><span class="eyebrow">${esc(eyebrow)}</span><h1 class="display" style="font-size:22px">${esc(title)}</h1></div>
+      </div></header>`;
+  }
+
   function viewImport() {
     const I = S.imp;
+    if (I.parsed) return viewEditor();
     const msg = I.msg ? `<div class="msg ${I.msg.type}" role="alert">${esc(I.msg.text)}</div>` : '';
-    const header = `<header class="topbar"><div class="topbar-row">
-        <button class="icon-btn" data-action="go-home" aria-label="Back">${ICON.back}</button>
-        <div style="flex:1"><span class="eyebrow">New block · every 12 weeks</span><h1 class="display" style="font-size:22px">Load programme</h1></div>
-      </div></header>`;
-    if (!I.parsed) {
-      return header + `<div class="content">
+    if (I.mode === 'choose') {
+      return impHeader('Programme', 'New programme') + `<div class="content">
+        <p class="sub" style="margin:0;font-size:15px">Choose how to set up your programme. You can change anything afterwards.</p>
+        <button class="choice" data-action="imp-mode" data-mode="new"><b>Build it yourself</b><span>Pick from popular exercises or type your own, then set sets, reps and rest.</span></button>
+        <button class="choice" data-action="imp-mode" data-mode="import"><b>Paste from AI</b><span>Convert your coach's programme with Claude or ChatGPT, then paste it in.</span></button>
+        <button class="choice" data-action="imp-mode" data-mode="csv"><b>Upload a spreadsheet</b><span>A CSV or Excel file with one row per exercise. There's a template to start from.</span></button>
+      </div>`;
+    }
+    if (I.mode === 'csv') {
+      return impHeader('New programme', 'Upload a spreadsheet') + `<div class="content">
+        <div class="card">
+          <h2 class="section-label">Step 1: use this layout</h2>
+          <p class="sub" style="margin:0;font-size:14px;color:var(--text-2)">One row per exercise, with these column headings: <b>day, code, exercise, sets, reps, tempo, rest, note</b>. Exercises sharing a letter (B1, B2) become a superset.</p>
+          <button class="btn btn-outline" data-action="csv-template">Download the template (CSV)</button>
+        </div>
+        <div class="card">
+          <h2 class="section-label">Step 2: choose your file</h2>
+          <label class="imp-full" style="font-size:14px">CSV or Excel file
+            <input class="field" id="csv-file" type="file" accept=".csv,.xlsx,.xls,text/csv" style="padding:10px;height:auto">
+          </label>
+        </div>
+        ${msg}
+      </div>`;
+    }
+    return impHeader('New programme', 'Paste from AI') + `<div class="content">
         <div class="card">
           <h2 class="section-label">Step 1: convert with AI</h2>
-          <p class="sub" style="margin:0;font-size:14px;color:var(--text-2)">Copy this prompt, paste it into Claude or ChatGPT with your programme from TrueCoach (text or screenshots) and copy back the answer.</p>
+          <p class="sub" style="margin:0;font-size:14px;color:var(--text-2)">Copy this prompt, paste it into Claude or ChatGPT with your programme (text or screenshots) and copy back the answer.</p>
           <button class="btn btn-outline" data-action="copy-prompt">Copy AI prompt</button>
         </div>
         <div class="form">
@@ -803,51 +987,90 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
           <button class="btn btn-primary btn-block" data-action="parse">Read programme</button>
         </div>
       </div>`;
-    }
-    const P = I.parsed;
+  }
+
+  function viewEditor() {
+    const I = S.imp, P = I.parsed;
     const d = P.days[I.day] || P.days[0];
-    const count = P.days.reduce((t, x) => t + x.exercises.length, 0);
+    const msg = I.msg ? `<div class="msg ${I.msg.type}" role="alert">${esc(I.msg.text)}</div>` : '';
+    const editing = I.mode === 'edit';
+    const title = editing ? 'Edit programme' : (I.mode === 'new' ? 'Build your programme' : 'Check your programme');
+    const header = impHeader(editing ? (S.data.block?.name || 'Programme') : 'New programme', title);
     const cur = S.data.block;
-    if (I.confirm && cur) {
+    if (I.confirm === 'replace' && cur) {
       return header + `<div class="content">
         <div class="card"><b style="font-size:17px">Replace ${esc(cur.name)}?</b>
-          <span class="sub" style="font-size:14px">You're on week ${S.autoWeek} of ${cur.weeks}. ${esc(P.name)} becomes your active block and starts at week 1. Everything you've logged is kept, and last time's numbers carry over for exercises with the same name.</span></div>
+          <span class="sub" style="font-size:14px">You're on week ${S.autoWeek} of ${cur.weeks}. ${esc(P.name || 'This programme')} becomes your active programme and starts at week 1. Everything you've logged is kept, and last time's numbers carry over for exercises with the same name.</span></div>
         ${msg}
         <div style="display:flex;gap:8px">
           <button class="btn btn-outline" style="flex:1;height:50px" data-action="imp-cancel">Cancel</button>
-          <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-commit" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : 'Replace block'}</button>
+          <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-commit" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : 'Replace programme'}</button>
         </div></div>`;
     }
-    return header + `<div class="content">
-      <div class="msg ok">Found ${P.days.length} day${P.days.length === 1 ? '' : 's'} and ${count} exercises. Check everything and fix anything that was misread.</div>
-      ${P.warnings.length ? `<div class="msg err">${P.warnings.map(esc).join('<br>')}</div>` : ''}
-      <div class="form">
-        <div style="display:grid;grid-template-columns:3fr 1fr;gap:8px">
-          <label>Block name<input class="field" id="imp-name" data-input="imp-name" value="${esc(P.name)}"></label>
-          <label>Weeks<input class="field" id="imp-weeks" inputmode="numeric" data-input="imp-weeks" value="${esc(I.weeks)}"></label>
-        </div>
-      </div>
-      <div class="day-tabs">${P.days.map((x, i) => `<button class="btn ${i === I.day ? 'on' : ''}" data-action="imp-day" data-i="${i}" aria-pressed="${i === I.day}">${esc(x.name)}</button>`).join('')}</div>
-      ${d ? d.exercises.map((e, j) => `<div class="imp-ex">
+    if (I.confirm === 'delete') {
+      return header + `<div class="content">
+        <div class="card"><b style="font-size:17px">Delete logged sets?</b>
+          <span class="sub" style="font-size:14px">You removed ${I.lostEx} exercise${I.lostEx === 1 ? '' : 's'} with ${I.lostLogs} logged set${I.lostLogs === 1 ? '' : 's'}. Saving deletes those sets for good. Export a backup first from the menu if you might want them.</span></div>
+        ${msg}
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-outline" style="flex:1;height:50px" data-action="imp-cancel">Go back</button>
+          <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-commit" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : 'Save and delete them'}</button>
+        </div></div>`;
+    }
+    const count = P.days.reduce((t, x) => t + x.exercises.length, 0);
+    const intro = I.mode === 'import' || I.mode === 'csv'
+      ? `<div class="msg ok">Found ${P.days.length} day${P.days.length === 1 ? '' : 's'} and ${count} exercises. Check everything and fix anything that was misread.</div>`
+      : (editing ? '<div class="msg info">Changes apply from now on. Your logged history is kept, except for exercises you remove.</div>' : '');
+    const exHtml = d ? d.exercises.map((e, j) => {
+      const prev = d.exercises[j - 1];
+      const sameAsPrev = prev && letterOf(prev.code) && letterOf(prev.code) === letterOf(e.code);
+      return `<div class="imp-ex ${sameAsPrev ? 'ss-linked' : ''}">
+          ${sameAsPrev ? '<span class="ss-label">Superset with the exercise above</span>' : ''}
           <div class="imp-head">
-            <label class="imp-full" style="width:64px">Code<input class="field" id="ie-${I.day}-${j}-code" data-input="imp-ex" data-j="${j}" data-f="code" value="${esc(e.code)}"></label>
-            <label class="imp-full" style="flex:1">Exercise<input class="field" id="ie-${I.day}-${j}-name" data-input="imp-ex" data-j="${j}" data-f="name" value="${esc(e.name)}"></label>
-            <button class="icon-btn" data-action="imp-del" data-j="${j}" aria-label="Remove ${esc(e.name)}" style="align-self:flex-end">${ICON.close}</button>
+            <label class="imp-full" style="width:64px">Code<input class="field" id="ie-${I.day}-${j}-code" data-input="imp-ex" data-j="${j}" data-f="code" value="${esc(e.code)}" autocapitalize="characters"></label>
+            <label class="imp-full" style="flex:1;min-width:0">Exercise<input class="field" id="ie-${I.day}-${j}-name" data-input="imp-ex" data-j="${j}" data-f="name" list="ex-library" value="${esc(e.name)}" placeholder="Start typing, e.g. Bench Press" autocomplete="off"></label>
           </div>
           <div class="imp-grid">
             <label>Sets<input class="field" id="ie-${I.day}-${j}-sets" data-input="imp-ex" data-j="${j}" data-f="sets" inputmode="numeric" value="${esc(e.sets)}"></label>
-            <label>Reps<input class="field" id="ie-${I.day}-${j}-reps" data-input="imp-ex" data-j="${j}" data-f="reps" value="${esc(e.reps)}"></label>
-            <label>Tempo<input class="field" id="ie-${I.day}-${j}-tempo" data-input="imp-ex" data-j="${j}" data-f="tempo" value="${esc(e.tempo)}"></label>
+            <label>Reps<input class="field" id="ie-${I.day}-${j}-reps" data-input="imp-ex" data-j="${j}" data-f="reps" value="${esc(e.reps)}" placeholder="8-12"></label>
+            <label>Tempo<input class="field" id="ie-${I.day}-${j}-tempo" data-input="imp-ex" data-j="${j}" data-f="tempo" value="${esc(e.tempo)}" placeholder="optional"></label>
           </div>
-          <label class="imp-full">Rest after each set<input class="field" id="ie-${I.day}-${j}-rest" data-input="imp-ex" data-j="${j}" data-f="rest" value="${esc(e.rest_seconds.map(fmt).join(', '))}"></label>
-          <label class="imp-full">Coach note<input class="field" id="ie-${I.day}-${j}-note" data-input="imp-ex" data-j="${j}" data-f="note" value="${esc(e.note)}"></label>
-        </div>`).join('') : ''}
-      <p class="sub" style="margin:0">Exercises sharing a letter (B1, B2) become a superset: done back to back, with the rest after the last one.</p>
+          <label class="imp-full">Rest after each set<input class="field" id="ie-${I.day}-${j}-rest" data-input="imp-ex" data-j="${j}" data-f="rest" value="${esc(e.rest_seconds.map(fmt).join(', '))}" placeholder="2:00"></label>
+          <label class="imp-full">Note<input class="field" id="ie-${I.day}-${j}-note" data-input="imp-ex" data-j="${j}" data-f="note" value="${esc(e.note)}" placeholder="optional"></label>
+          <div class="imp-tools">
+            ${j > 0 && !sameAsPrev ? `<button class="btn btn-ghost" data-action="imp-ss" data-j="${j}">Superset with above</button>` : '<span></span>'}
+            <span style="display:flex;gap:4px">
+              <button class="icon-btn" data-action="imp-up" data-j="${j}" aria-label="Move ${esc(e.name || 'exercise')} up" ${j === 0 ? 'disabled' : ''}>${ICON.up}</button>
+              <button class="icon-btn" data-action="imp-down" data-j="${j}" aria-label="Move ${esc(e.name || 'exercise')} down" ${j === d.exercises.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
+              <button class="icon-btn" data-action="imp-del" data-j="${j}" aria-label="Remove ${esc(e.name || 'exercise')}">${ICON.trash}</button>
+            </span>
+          </div>
+        </div>`;
+    }).join('') : '';
+    return header + `<div class="content">
+      ${intro}
+      ${P.warnings && P.warnings.length ? `<div class="msg err">${P.warnings.map(esc).join('<br>')}</div>` : ''}
+      <div class="form">
+        <div style="display:grid;grid-template-columns:3fr 1fr;gap:8px">
+          <label>Programme name<input class="field" id="imp-name" data-input="imp-name" value="${esc(P.name)}" placeholder="e.g. Winter block"></label>
+          <label>Weeks<input class="field" id="imp-weeks" inputmode="numeric" data-input="imp-weeks" value="${esc(I.weeks)}"></label>
+        </div>
+      </div>
+      <div class="day-tabs">${P.days.map((x, i) => `<button class="btn ${i === I.day ? 'on' : ''}" data-action="imp-day" data-i="${i}" aria-pressed="${i === I.day}">${esc(x.name || 'Day ' + (i + 1))}</button>`).join('')}
+        <button class="btn" data-action="imp-add-day">+ Day</button></div>
+      ${d ? `<div style="display:flex;gap:8px;align-items:flex-end">
+        <label class="imp-full" style="flex:1;font-size:13px">Day name<input class="field" id="imp-dayname-${I.day}" data-input="imp-dayname" value="${esc(d.name)}"></label>
+        ${P.days.length > 1 ? '<button class="btn btn-outline" data-action="imp-del-day" style="height:44px">Delete day</button>' : ''}
+      </div>` : ''}
+      ${exHtml}
+      <button class="btn btn-outline btn-block" data-action="imp-add-ex">+ Add exercise</button>
+      <p class="sub" style="margin:0">Tip: exercises sharing a letter (B1, B2) are a superset, done back to back with the rest after the last one.</p>
       ${msg}
       <div style="display:flex;gap:8px">
-        <button class="btn btn-outline" style="flex:1;height:50px" data-action="imp-back">Back</button>
-        <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-save" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : 'Save block'}</button>
+        <button class="btn btn-outline" style="flex:1;height:50px" data-action="imp-back">${editing ? 'Cancel' : 'Back'}</button>
+        <button class="btn btn-primary" style="flex:2;height:50px" data-action="imp-save" ${I.busy ? 'disabled' : ''}>${I.busy ? 'Saving…' : (editing ? 'Save changes' : 'Save programme')}</button>
       </div>
+      <datalist id="ex-library">${EXERCISE_LIBRARY.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
     </div>`;
   }
 
@@ -862,7 +1085,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       S.logs[k] = saved;
     } catch (e) {
       if (prev) S.logs[k] = prev; else delete S.logs[k];
-      toast('Could not save: ' + (e.message || 'check your connection'));
+      toast('Not saved. ' + friendlyError(e));
     }
   }
 
@@ -909,7 +1132,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if ((a === 'close-ov' || a === 'close-menu') && ev.target.closest('[data-stop]') && el.classList.contains('sheet-backdrop')) return;
     const st = S.view === 'workout' ? currentStation() : null;
     switch (a) {
-      case 'auth-mode': S.auth.mode = el.dataset.mode; S.auth.msg = null; render(); break;
+      case 'auth-mode': S.auth.mode = el.dataset.mode; S.auth.msg = null; if (S.auth.vals) { S.auth.vals.pw = ''; S.auth.vals.pw2 = ''; } render(); break;
       case 'signout': S.menu = false; stopTimer(); await S.api.signOut(); if (S.api.demo) { await loadData(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
       case 'menu': S.menu = true; render(); break;
       case 'close-menu': S.menu = false; render(); break;
@@ -926,7 +1149,10 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       case 'go-home':
         if (S.view === 'workout') { finishToHome(); break; }
         S.menu = false; S.view = 'home'; S.imp.msg = null; render(); window.scrollTo(0, 0); break;
-      case 'go-import': S.menu = false; S.imp = { text: '', parsed: null, day: 0, weeks: 12, busy: false, msg: null, confirm: false }; S.view = 'import'; render(); window.scrollTo(0, 0); break;
+      case 'go-import': S.menu = false; S.imp = newImp('import'); S.view = 'import'; render(); window.scrollTo(0, 0); break;
+      case 'go-new': S.menu = false; S.imp = newImp('choose'); S.view = 'import'; render(); window.scrollTo(0, 0); break;
+      case 'go-build': S.menu = false; S.imp = newImp('new'); S.imp.parsed = { name: '', warnings: [], days: [{ name: 'Day 1', exercises: [blankExercise([])] }] }; S.view = 'import'; render(); window.scrollTo(0, 0); break;
+      case 'go-edit': S.menu = false; S.imp = newImp('edit'); S.imp.parsed = draftFromData(); S.imp.weeks = S.data.block.weeks; S.view = 'import'; render(); window.scrollTo(0, 0); break;
       case 'export': {
         S.menu = false; render();
         try {
@@ -988,27 +1214,100 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         if (!p.days.length || !p.days.some((d) => d.exercises.length)) { S.imp.msg = { type: 'err', text: 'No exercises found. Each exercise line needs: code | name | sets | reps.' }; render(); break; }
         S.imp.parsed = p; S.imp.day = 0; S.imp.msg = null; render(); window.scrollTo(0, 0); break;
       }
-      case 'imp-day': S.imp.day = Number(el.dataset.i); render(); break;
-      case 'imp-del': S.imp.parsed.days[S.imp.day].exercises.splice(Number(el.dataset.j), 1); render(); break;
-      case 'imp-back': S.imp.parsed = null; S.imp.msg = null; render(); break;
-      case 'imp-cancel': S.imp.confirm = false; render(); break;
-      case 'imp-save':
-        if (!S.imp.parsed.days.some((d) => d.exercises.length)) { S.imp.msg = { type: 'err', text: 'Add at least one exercise.' }; render(); break; }
-        if (S.data.block) { S.imp.confirm = true; S.imp.msg = null; render(); window.scrollTo(0, 0); break; }
-        // falls through when there is no current block
-      case 'imp-commit': {
-        const I = S.imp, P = I.parsed;
-        const weeks = Math.min(52, Math.max(1, parseInt(I.weeks, 10) || 12));
-        I.busy = true; I.msg = null; render();
+      case 'imp-mode': {
+        const m = el.dataset.mode; S.imp = newImp(m);
+        if (m === 'new') S.imp.parsed = { name: '', warnings: [], days: [{ name: 'Day 1', exercises: [blankExercise([])] }] };
+        render(); window.scrollTo(0, 0); break;
+      }
+      case 'csv-template': {
         try {
-          await S.api.saveBlock({ name: P.name || 'Block', start_date: todayISO(), weeks, days: P.days.filter((d) => d.exercises.length) });
-          await loadData();
-          S.view = 'home'; render(); toast('Block saved');
-        } catch (e) { I.msg = { type: 'err', text: 'Could not save: ' + (e.message || 'error') }; render(); }
-        I.busy = false;
+          const url = URL.createObjectURL(new Blob([CSV_TEMPLATE], { type: 'text/csv' }));
+          const link = document.createElement('a'); link.href = url; link.download = 'rep-eters-template.csv';
+          document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+        } catch (e) { toast('Download failed: ' + friendlyError(e)); }
         break;
       }
+      case 'imp-day': S.imp.day = Number(el.dataset.i); render(); break;
+      case 'imp-add-day': {
+        const P = S.imp.parsed; P.days.push({ name: 'Day ' + (P.days.length + 1), exercises: [blankExercise([])] });
+        S.imp.day = P.days.length - 1; render(); break;
+      }
+      case 'imp-del-day': {
+        const P = S.imp.parsed; if (P.days.length < 2) break;
+        const gone = P.days.splice(S.imp.day, 1)[0];
+        if (gone.id) { S.imp.removedDays.push(gone.id); gone.exercises.forEach((e) => { if (e.id) S.imp.removedEx.push(e.id); }); }
+        S.imp.day = Math.max(0, S.imp.day - 1); render(); break;
+      }
+      case 'imp-add-ex': {
+        const day = S.imp.parsed.days[S.imp.day]; day.exercises.push(blankExercise(day.exercises)); render();
+        const f = document.getElementById('ie-' + S.imp.day + '-' + (day.exercises.length - 1) + '-name'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); }
+        break;
+      }
+      case 'imp-del': {
+        const gone = S.imp.parsed.days[S.imp.day].exercises.splice(Number(el.dataset.j), 1)[0];
+        if (gone && gone.id) S.imp.removedEx.push(gone.id);
+        render(); break;
+      }
+      case 'imp-up': case 'imp-down': {
+        const list = S.imp.parsed.days[S.imp.day].exercises; const j = Number(el.dataset.j); const k = a === 'imp-up' ? j - 1 : j + 1;
+        if (k < 0 || k >= list.length) break;
+        [list[j], list[k]] = [list[k], list[j]]; render(); break;
+      }
+      case 'imp-ss': {
+        // Pair this exercise with the one above: same letter, numbered, and no rest between them.
+        const list = S.imp.parsed.days[S.imp.day].exercises; const j = Number(el.dataset.j); const prev = list[j - 1], e = list[j];
+        if (!prev) break;
+        const L = (String(prev.code || '').trim().toUpperCase().match(/^([A-Z]+)/) || [null, nextCode(list.slice(0, j - 1))])[1];
+        const pm = String(prev.code || '').trim().toUpperCase().match(/^[A-Z]+\s*(\d+)$/);
+        const n = pm ? Number(pm[1]) : 1;
+        prev.code = L + n; e.code = L + (n + 1);
+        prev.rest_seconds = prev.rest_seconds.map(() => 0);
+        render(); break;
+      }
+      case 'imp-back':
+        if (S.imp.mode === 'edit') { S.view = 'home'; render(); window.scrollTo(0, 0); break; }
+        if (S.imp.mode === 'new') { S.imp = newImp('choose'); render(); break; }
+        S.imp.parsed = null; S.imp.msg = null; render(); break;
+      case 'imp-cancel': S.imp.confirm = null; render(); break;
+      case 'imp-save': {
+        const I = S.imp, P = I.parsed;
+        I.msg = null;
+        for (let i = 0; i < P.days.length; i++) {
+          const d = P.days[i];
+          if (!String(d.name || '').trim()) { I.day = i; I.msg = { type: 'err', text: 'Give every day a name.' }; break; }
+          if (!d.exercises.length) { I.day = i; I.msg = { type: 'err', text: `"${d.name}" has no exercises. Add one, or delete the day.` }; break; }
+          const k = d.exercises.findIndex((e) => !String(e.name || '').trim());
+          if (k >= 0) { I.day = i; I.msg = { type: 'err', text: `Exercise ${k + 1} in "${d.name}" has no name.` }; break; }
+        }
+        if (I.msg) { render(); break; }
+        if (I.mode === 'edit') {
+          const gone = new Set(I.removedEx);
+          const lost = Object.values(S.logs).filter((l) => gone.has(l.exercise_id) && (l.done || l.weight !== null || l.reps !== null));
+          if (lost.length) { I.lostLogs = lost.length; I.lostEx = new Set(lost.map((l) => l.exercise_id)).size; I.confirm = 'delete'; render(); window.scrollTo(0, 0); break; }
+          await commitProgramme(); break;
+        }
+        if (S.data.block) { I.confirm = 'replace'; render(); window.scrollTo(0, 0); break; }
+        await commitProgramme(); break;
+      }
+      case 'imp-commit': await commitProgramme(); break;
     }
+  }
+
+  async function commitProgramme() {
+    const I = S.imp, P = I.parsed;
+    const weeks = Math.min(52, Math.max(1, parseInt(I.weeks, 10) || 12));
+    const days = P.days.map((d) => ({ ...d, name: String(d.name).trim(), exercises: d.exercises.map((e) => ({ ...e, name: String(e.name).trim(), code: String(e.code || '').trim().toUpperCase() })) }));
+    I.busy = true; I.msg = null; render();
+    try {
+      if (I.mode === 'edit') {
+        await S.api.saveEdits(S.data.block.id, { name: String(P.name || '').trim() || S.data.block.name, weeks, days }, I.removedDays, I.removedEx);
+        await loadData(); S.view = 'home'; render(); window.scrollTo(0, 0); toast('Programme updated');
+      } else {
+        await S.api.saveBlock({ name: String(P.name || '').trim() || 'Programme from ' + todayISO(), start_date: todayISO(), weeks, days });
+        await loadData(); S.view = 'home'; render(); window.scrollTo(0, 0); toast('Programme saved');
+      }
+    } catch (e) { I.msg = { type: 'err', text: 'Not saved. ' + friendlyError(e) }; I.confirm = null; render(); }
+    I.busy = false;
   }
 
   function onInput(ev) {
@@ -1018,11 +1317,12 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       S.drafts[k] = { ...(S.drafts[k] || {}), [kind]: el.value };
     } else if (kind === 'imp-text') S.imp.text = el.value;
     else if (kind === 'imp-name') S.imp.parsed.name = el.value;
+    else if (kind === 'imp-dayname') S.imp.parsed.days[S.imp.day].name = el.value;
     else if (kind === 'imp-weeks') S.imp.weeks = el.value;
     else if (kind === 'imp-ex') {
       const e = S.imp.parsed.days[S.imp.day].exercises[Number(el.dataset.j)];
       const f = el.dataset.f;
-      if (f === 'sets') { const s = Math.min(20, Math.max(1, parseInt(el.value, 10) || 1)); e.sets = s; e.rest_seconds = parseRestList(e.rest_seconds.map(fmt).join(','), s); }
+      if (f === 'sets') { if (el.value.trim() === '') return; const s = Math.min(20, Math.max(1, parseInt(el.value, 10) || 1)); e.sets = s; e.rest_seconds = parseRestList(e.rest_seconds.map(fmt).join(','), s); }
       else if (f === 'rest') e.rest_seconds = parseRestList(el.value, e.sets);
       else e[f] = el.value;
     }
@@ -1031,7 +1331,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
   // Saving an already-ticked set when its numbers are edited afterwards.
   function onChange(ev) {
     const el = ev.target; const kind = el.dataset && el.dataset.input;
-    if (kind === 'imp-ex' && (el.dataset.f === 'sets' || el.dataset.f === 'rest')) { render(); return; }
+    if (el.id === 'csv-file' && el.files && el.files[0]) { handleSheetFile(el.files[0]); return; }
+    if (kind === 'imp-ex' && (el.dataset.f === 'sets' || el.dataset.f === 'rest' || el.dataset.f === 'code')) { render(); return; }
     if (kind !== 'weight' && kind !== 'reps') return;
     const ex = exById(el.dataset.ex); if (!ex) return;
     const n = Number(el.dataset.n); const k = logKey(ex.id, S.week, n);
@@ -1051,6 +1352,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const form = ev.target.closest('form[data-form]'); if (!form) return;
     ev.preventDefault();
     const f = new FormData(form); const mode = form.dataset.form; const A = S.auth;
+    A.vals = { name: f.get('name') || '', email: f.get('email') || '', pw: f.get('password') || '', pw2: f.get('password2') || '' };
     A.busy = true; A.msg = null; render();
     try {
       if (mode === 'signin') { await S.api.signIn(String(f.get('email')).trim(), String(f.get('password'))); await afterLogin(); }
@@ -1067,7 +1369,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         await S.api.updatePassword(String(f.get('password')));
         A.mode = 'signin'; await afterLogin(); toast('Password updated');
       }
-    } catch (e) { A.msg = { type: 'err', text: e.message || 'Something went wrong.' }; }
+    } catch (e) { A.msg = { type: 'err', text: friendlyError(e) }; }
+    if (S.view !== 'auth') A.vals = null;
     A.busy = false; render();
   }
 
