@@ -1,0 +1,39 @@
+name: Keep Supabase awake
+
+# Free Supabase projects pause after about a week without activity.
+# This pings the database once a day. It needs two repository secrets:
+#   SUPABASE_URL and SUPABASE_ANON_KEY
+# GitHub also switches off scheduled jobs in repos with no activity for
+# 60 days, so on the 1st of each month this job commits a tiny timestamp file.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then echo "Secrets not set yet"; exit 1; fi
+          curl -fsS -X POST "$SUPABASE_URL/rest/v1/rpc/heartbeat" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            -H "Content-Type: application/json" -d '{}'
+      - uses: actions/checkout@v4
+      - name: Monthly commit so GitHub keeps the schedule on
+        run: |
+          if [ "$(date -u +%d)" != "01" ]; then echo "Not the 1st, skipping"; exit 0; fi
+          date -u +%Y-%m-%dT%H:%M:%SZ > .keepalive
+          git config user.name "keepalive-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .keepalive
+          git commit -m "Monthly keepalive" || exit 0
+          git push
