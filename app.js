@@ -17,6 +17,16 @@
   const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const logKey = (exId, week, n) => exId + '|' + week + '|' + n;
 
+  // Appearance: 'auto' follows the phone; 'light' or 'dark' overrides it. Remembered per device.
+  const THEME_KEY = 'rep-theme';
+  function readTheme() { try { const t = localStorage.getItem(THEME_KEY); return t === 'light' || t === 'dark' ? t : 'auto'; } catch (e) { return 'auto'; } }
+  function applyTheme(t) {
+    const root = document.documentElement;
+    if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
+  }
+  function setTheme(t) { try { if (t === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t); } catch (e) { /* not saved; still applies now */ } applyTheme(t); }
+  applyTheme(readTheme());
+
   const ICON = {
     list: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
     back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -31,6 +41,10 @@
     pencil: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>',
     arrow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
     users: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>',
+    menu: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
+    plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    send: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>',
+    cloud: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg>',
     close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     logo: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>'
   };
@@ -58,6 +72,21 @@
     for (let i = 0; i < sets; i++) out.push(parts.length ? (parts[i] ?? parts[parts.length - 1]) : 120);
     return out;
   }
+  // Guess an exercise's type from its name and reps; it can be changed in the editor.
+  function inferKind(name, reps) {
+    if (/warm[\s-]?up|mobility|cool[\s-]?down/i.test(String(name))) return 'check';
+    if (/\d\s*(s|sec|secs|seconds|'|"|min|mins)\b/i.test(String(reps)) || /plank|hold|carry/i.test(String(name)) && /s\b|sec/i.test(String(reps))) return 'time';
+    return 'weight';
+  }
+  const KIND_NAMES = { weight: 'Weight × reps', reps: 'Reps only (bodyweight)', time: 'Time (seconds)', check: 'Tick when done' };
+  function kindFromText(t) {
+    t = String(t || '').trim().toLowerCase();
+    if (/^(reps?|bodyweight|bw)/.test(t)) return 'reps';
+    if (/^(time|sec|seconds|duration)/.test(t)) return 'time';
+    if (/^(check|tick|done|warm)/.test(t)) return 'check';
+    if (/^(weight|kg|load)/.test(t)) return 'weight';
+    return null;
+  }
   function parseProgramme(text) {
     const res = { name: '', days: [], warnings: [] };
     let day = null, section = '';
@@ -76,7 +105,7 @@
         const sets = Math.min(20, Math.max(1, parseInt(f[2], 10) || 3));
         day.exercises.push({
           code: f[0], name: f[1] || 'Exercise', sets, reps: f[3] || '', tempo: f[4] || '',
-          rest_seconds: parseRestList(f[5], sets), note: f.slice(6).join(' | '), section
+          rest_seconds: parseRestList(f[5], sets), note: f.slice(6).join(' | '), section, kind: inferKind(f[1], f[3])
         });
         return;
       }
@@ -107,6 +136,9 @@ My programme:
   function supabaseApi() {
     const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
     const chk = ({ data, error }) => { if (error) throw error; return data; };
+    // Writes that include the exercise "kind" column fall back gracefully if update-2.sql hasn't been run yet.
+    const stripKind = (r) => { const { kind, ...rest } = r; return rest; };
+    const exWrite = async (op) => { try { return chk(await op(true)); } catch (e) { if (/\bkind\b/i.test(String(e.message))) return chk(await op(false)); throw e; } };
     return {
       demo: false,
       async session() { return chk(await sb.auth.getSession()).session; },
@@ -133,7 +165,11 @@ My programme:
         const prevBlock = block ? blocks.find((b) => b.id !== block.id && b.created_at < block.created_at) : null;
         const prev = prevBlock ? await blockData(prevBlock) : { exercises: [], logs: [] };
         if (!block) return { block: null, days: [], exercises: [], logs: [], prev: { exercises: [], logs: [] } };
-        return { block, ...(await blockData(block)), prev: { exercises: prev.exercises, logs: prev.logs } };
+        const cur = await blockData(block);
+        let notes = [];
+        try { notes = cur.exercises.length ? await allRows(() => sb.from('exercise_notes').select('*').in('exercise_id', cur.exercises.map((e) => e.id)).order('week')) : []; }
+        catch (e) { if (isNetworkError(e)) throw e; notes = null; }
+        return { block, ...cur, notes, prev: { exercises: prev.exercises, logs: prev.logs } };
       },
       async saveBlock(p) {
         chk(await sb.from('blocks').update({ active: false }).eq('active', true));
@@ -143,9 +179,9 @@ My programme:
         const rows = [];
         p.days.forEach((d, i) => d.exercises.forEach((e, j) => rows.push({
           day_id: byPos[i], position: j, code: e.code, section: e.section, name: e.name, sets: e.sets,
-          reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds
+          reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds, kind: e.kind || 'weight'
         })));
-        if (rows.length) chk(await sb.from('exercises').insert(rows));
+        if (rows.length) await exWrite((k) => sb.from('exercises').insert(k ? rows : rows.map(stripKind)));
       },
       async saveEdits(blockId, p, removedDayIds, removedExIds) {
         chk(await sb.from('blocks').update({ name: p.name, weeks: p.weeks }).eq('id', blockId));
@@ -158,9 +194,9 @@ My programme:
           else dayId = chk(await sb.from('days').insert({ block_id: blockId, position: i, name: d.name }).select().single()).id;
           for (let j = 0; j < d.exercises.length; j++) {
             const e = d.exercises[j];
-            const row = { day_id: dayId, position: j, code: e.code, section: e.section || '', name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds };
-            if (e.id) chk(await sb.from('exercises').update(row).eq('id', e.id));
-            else chk(await sb.from('exercises').insert(row));
+            const row = { day_id: dayId, position: j, code: e.code, section: e.section || '', name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds, kind: e.kind || 'weight' };
+            if (e.id) await exWrite((k) => sb.from('exercises').update(k ? row : stripKind(row)).eq('id', e.id));
+            else await exWrite((k) => sb.from('exercises').insert(k ? row : stripKind(row)));
           }
         }
       },
@@ -174,17 +210,42 @@ My programme:
         return { profile: data };
       },
       async createProfile(username, display_name) { return chk(await sb.from('profiles').insert({ username, display_name }).select().single()); },
+      async userEmail() { const s = chk(await sb.auth.getSession()).session; return (s && s.user && s.user.email) || ''; },
+      async updateProfile(username, display_name) { const uid = await this.userId(); return chk(await sb.from('profiles').update({ username, display_name }).eq('user_id', uid).select().single()); },
       async findProfile(username) { return chk(await sb.from('profiles').select('*').eq('username', username).maybeSingle()); },
       async profilesByIds(ids) { return ids.length ? chk(await sb.from('profiles').select('*').in('user_id', ids)) : []; },
       async sendShare(to_user, name, programme) { chk(await sb.from('shares').insert({ to_user, name, programme })); },
       async listShares() { const me = await this.userId(); return chk(await sb.from('shares').select('*').eq('to_user', me).order('created_at', { ascending: false })); },
       async deleteShare(id) { chk(await sb.from('shares').delete().eq('id', id)); },
+      async upsertNote(n) { return chk(await sb.from('exercise_notes').upsert(n, { onConflict: 'exercise_id,week' }).select().single()); },
+      async deleteAccount() { chk(await sb.rpc('delete_my_account')); await sb.auth.signOut(); },
+      async restoreBackup(bk, keepActive) {
+        const blocks = (bk.blocks || []).slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+        const exMap = {};
+        for (const b of blocks) {
+          const nb = chk(await sb.from('blocks').insert({ name: b.name, start_date: b.start_date || todayISO(), weeks: b.weeks || 12, active: keepActive ? !!b.active : false }).select().single());
+          for (const d of (bk.days || []).filter((x) => x.block_id === b.id)) {
+            const nd = chk(await sb.from('days').insert({ block_id: nb.id, position: d.position || 0, name: d.name }).select().single());
+            for (const e of (bk.exercises || []).filter((x) => x.day_id === d.id)) {
+              const row = { day_id: nd.id, position: e.position || 0, code: e.code || '', section: e.section || '', name: e.name, sets: e.sets || 3, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', rest_seconds: e.rest_seconds || [], kind: e.kind || 'weight' };
+              const ne = await exWrite((k) => sb.from('exercises').insert(k ? row : stripKind(row)).select().single());
+              exMap[e.id] = ne.id;
+            }
+          }
+        }
+        const logs = (bk.set_logs || []).filter((l) => exMap[l.exercise_id]).map((l) => ({ exercise_id: exMap[l.exercise_id], week: l.week, set_number: l.set_number, weight: l.weight, reps: l.reps, rest_seconds: l.rest_seconds, done: !!l.done, logged_at: l.logged_at || new Date().toISOString() }));
+        for (let i = 0; i < logs.length; i += 500) chk(await sb.from('set_logs').insert(logs.slice(i, i + 500)));
+        const notes = (bk.exercise_notes || bk.notes || []).filter((n) => exMap[n.exercise_id]).map((n) => ({ exercise_id: exMap[n.exercise_id], week: n.week, rpe: n.rpe, note: n.note || '' }));
+        if (notes.length) { try { chk(await sb.from('exercise_notes').insert(notes)); } catch (e) { /* notes not set up */ } }
+        return { blocks: blocks.length, sets: logs.length };
+      },
       async upsertLog(l) {
         return chk(await sb.from('set_logs').upsert(l, { onConflict: 'exercise_id,week,set_number' }).select().single());
       },
       async exportAll() {
         const out = {};
-        for (const t of ['blocks', 'days', 'exercises', 'set_logs']) {
+        for (const t of ['blocks', 'days', 'exercises', 'set_logs', 'exercise_notes']) {
+          if (t === 'exercise_notes') { try { out[t] = chk(await sb.from(t).select('*')); } catch (e) { /* notes not set up */ } continue; }
           out[t] = [];
           for (let from = 0; ; from += 1000) { const d = chk(await sb.from(t).select('*').order('id').range(from, from + 999)); out[t] = out[t].concat(d); if (d.length < 1000) break; }
         }
@@ -194,6 +255,8 @@ My programme:
   }
 
   // Demo mode: everything lives in this browser only. For trying the app out.
+  // localStorage 'rep-sim-offline' = '1' makes demo saves fail like a lost connection (for testing offline logging).
+  function simOffline() { try { return localStorage.getItem('rep-sim-offline') === '1'; } catch (e) { return false; } }
   function demoApi() {
     const KEY = 'wt-demo-v1';
     const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch (e) { return null; } };
@@ -207,6 +270,7 @@ My programme:
       async signIn() {}, async signUp() { return {}; }, async signOut() { localStorage.removeItem(KEY); db = seedDemo(); save(db); },
       async resetPassword() {}, async updatePassword() {},
       async loadAll() {
+        if (simOffline()) throw new TypeError('Failed to fetch');
         const blockData = (b) => {
           const days = db.days.filter((d) => d.block_id === b.id).sort((x, y) => x.position - y.position);
           const ids = new Set(days.map((d) => d.id));
@@ -219,7 +283,9 @@ My programme:
         const prevBlock = block ? sorted.find((b) => b.id !== block.id && b.created_at < block.created_at) : null;
         const prev = prevBlock ? blockData(prevBlock) : { exercises: [], logs: [] };
         if (!block) return { block: null, days: [], exercises: [], logs: [], prev: { exercises: [], logs: [] } };
-        return JSON.parse(JSON.stringify({ block, ...blockData(block), prev: { exercises: prev.exercises, logs: prev.logs } }));
+        const cur = blockData(block);
+        const ids = new Set(cur.exercises.map((e) => e.id));
+        return JSON.parse(JSON.stringify({ block, ...cur, notes: (db.notes || []).filter((n) => ids.has(n.exercise_id)), prev: { exercises: prev.exercises, logs: prev.logs } }));
       },
       async saveBlock(p) { db.blocks.forEach((b) => { b.active = false; }); insertBlock(db, p); save(db); },
       async saveEdits(blockId, p, removedDayIds, removedExIds) {
@@ -233,7 +299,7 @@ My programme:
           let day = d.id && db.days.find((x) => x.id === d.id);
           if (day) { day.name = d.name; day.position = i; } else { day = { id: uid(), block_id: blockId, position: i, name: d.name }; db.days.push(day); }
           d.exercises.forEach((e, j) => {
-            const row = { day_id: day.id, position: j, code: e.code, section: e.section || '', name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds.slice() };
+            const row = { day_id: day.id, position: j, code: e.code, section: e.section || '', name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds.slice(), kind: e.kind || 'weight' };
             const ex = e.id && db.exercises.find((x) => x.id === e.id);
             if (ex) Object.assign(ex, row); else db.exercises.push({ id: uid(), ...row });
           });
@@ -266,6 +332,12 @@ My programme:
         const p = { user_id: 'u-me', username, display_name }; so.profiles.push(p); save(db); return p;
       },
       async findProfile(username) { return this.social().profiles.find((p) => p.username === username) || null; },
+      async userEmail() { return 'demo@example.com'; },
+      async updateProfile(username, display_name) {
+        const so = this.social();
+        if (so.profiles.some((p) => p.username === username && p.user_id !== 'u-me')) throw new Error('duplicate key value violates unique constraint');
+        const me = so.profiles.find((p) => p.user_id === 'u-me'); Object.assign(me, { username, display_name }); save(db); return { ...me };
+      },
       async profilesByIds(ids) { return this.social().profiles.filter((p) => ids.includes(p.user_id)); },
       async sendShare(to_user, name, programme) {
         const so = this.social();
@@ -273,7 +345,32 @@ My programme:
       },
       async listShares() { return JSON.parse(JSON.stringify(this.social().shares.filter((s) => s.to_user === 'u-me'))); },
       async deleteShare(id) { const so = this.social(); so.shares = so.shares.filter((s) => s.id !== id); save(db); },
+      async upsertNote(n) {
+        if (simOffline()) throw new TypeError('Failed to fetch');
+        db.notes = db.notes || [];
+        let row = db.notes.find((x) => x.exercise_id === n.exercise_id && x.week === n.week);
+        if (row) Object.assign(row, n, { updated_at: new Date().toISOString() }); else { row = { ...n, updated_at: new Date().toISOString() }; db.notes.push(row); }
+        save(db); return { ...row };
+      },
+      async deleteAccount() { localStorage.removeItem(KEY); db = seedDemo(); save(db); },
+      async restoreBackup(bk, keepActive) {
+        const exMap = {}; let nb = 0;
+        (bk.blocks || []).forEach((b) => {
+          nb++;
+          const block = { id: uid(), name: b.name, start_date: b.start_date || todayISO(), weeks: b.weeks || 12, active: keepActive ? !!b.active : false, created_at: b.created_at || new Date().toISOString() };
+          if (block.active) db.blocks.forEach((x) => { x.active = false; });
+          db.blocks.push(block);
+          (bk.days || []).filter((d) => d.block_id === b.id).forEach((d) => {
+            const day = { id: uid(), block_id: block.id, position: d.position || 0, name: d.name }; db.days.push(day);
+            (bk.exercises || []).filter((e) => e.day_id === d.id).forEach((e) => { const ne = { ...e, id: uid(), day_id: day.id, kind: e.kind || 'weight' }; exMap[e.id] = ne.id; db.exercises.push(ne); });
+          });
+        });
+        const logs = (bk.set_logs || []).filter((l) => exMap[l.exercise_id]).map((l) => ({ ...l, id: uid(), exercise_id: exMap[l.exercise_id] }));
+        db.set_logs.push(...logs);
+        save(db); return { blocks: nb, sets: logs.length };
+      },
       async upsertLog(l) {
+        if (simOffline()) throw new TypeError('Failed to fetch');
         let row = db.set_logs.find((x) => x.exercise_id === l.exercise_id && x.week === l.week && x.set_number === l.set_number);
         if (row) Object.assign(row, l, { logged_at: new Date().toISOString() });
         else { row = { id: uid(), logged_at: new Date().toISOString(), ...l }; db.set_logs.push(row); }
@@ -288,7 +385,7 @@ My programme:
     p.days.forEach((d, i) => {
       const day = { id: uid(), block_id: block.id, position: i, name: d.name };
       db.days.push(day);
-      d.exercises.forEach((e, j) => db.exercises.push({ id: uid(), day_id: day.id, position: j, code: e.code, section: e.section, name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds.slice() }));
+      d.exercises.forEach((e, j) => db.exercises.push({ id: uid(), day_id: day.id, position: j, code: e.code, section: e.section, name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, rest_seconds: e.rest_seconds.slice(), kind: e.kind || 'weight' }));
     });
     return block;
   }
@@ -317,7 +414,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         for (let n = 1; n <= e.sets; n++) {
           const top = parseInt(e.reps, 10) || 8;
           const r = e.sets === 4 ? repsHist[w][n - 1] : Math.max(1, top + 2 - n + 1 - (w % 2));
-          db.set_logs.push({ id: uid(), exercise_id: e.id, week: w + 1, set_number: n, weight: kg, reps: r, rest_seconds: e.rest_seconds[n - 1], done: true, logged_at: new Date().toISOString() });
+          const when = new Date(start.getTime() + (w * 7 + 1) * 86400000).toISOString();
+          db.set_logs.push({ id: uid(), exercise_id: e.id, week: w + 1, set_number: n, weight: kg, reps: r, rest_seconds: e.rest_seconds[n - 1], done: true, logged_at: when });
         }
       });
     });
@@ -428,16 +526,111 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     return lastSet(info, n)?.weight ?? null;
   }
 
+  // ---------- offline: everything keeps working with no signal ----------
+  function isNetworkError(e) {
+    const m = String((e && (e.message || e.name)) || e || '');
+    return (typeof navigator !== 'undefined' && navigator.onLine === false) || /failed to fetch|load failed|networkerror|network request failed|type error|timed? ?out|offline/i.test(m);
+  }
+  const qKey = () => 'rep-queue-' + (S.uid || 'anon');
+  const cKey = (uid) => 'rep-cache-' + (uid || S.uid || 'anon');
+  function loadQueue() { try { S.queue = JSON.parse(localStorage.getItem(qKey())) || []; } catch (e) { S.queue = []; } }
+  function saveQueue() { try { localStorage.setItem(qKey(), JSON.stringify(S.queue)); } catch (e) { /* storage full or blocked */ } }
+  function enqueue(type, row) {
+    const key = type + ':' + row.exercise_id + '|' + row.week + (type === 'log' ? '|' + row.set_number : '');
+    S.queue = S.queue.filter((q) => q.key !== key); S.queue.push({ type, key, row }); saveQueue(); scheduleFlush();
+  }
+  let flushing = false, flushTimer = null;
+  function scheduleFlush() { clearTimeout(flushTimer); if (S.queue && S.queue.length) flushTimer = setTimeout(flushQueue, 15000); }
+  async function flushQueue() {
+    if (flushing || !S.queue || !S.queue.length || !S.api) return;
+    flushing = true; let changed = false, offlineStill = false;
+    try {
+      while (S.queue.length) {
+        const q = S.queue[0];
+        try {
+          if (q.type === 'log') { const saved = await S.api.upsertLog(q.row); const k = logKey(saved.exercise_id, saved.week, saved.set_number); S.logs[k] = { ...(S.logs[k] || {}), ...saved }; }
+          else { const saved = await S.api.upsertNote(q.row); S.notes[q.row.exercise_id + '|' + q.row.week] = saved; }
+          S.queue.shift(); saveQueue(); changed = true;
+        } catch (e) {
+          if (isNetworkError(e)) { offlineStill = true; break; }
+          S.queue.shift(); saveQueue(); changed = true; toast('One change could not be saved: ' + friendlyError(e));
+        }
+      }
+    } finally { flushing = false; }
+    if (!offlineStill) S.offline = false;
+    if (changed) { saveCache(); render(); if (!S.queue.length) toast('All changes synced'); }
+    scheduleFlush();
+  }
+  window.addEventListener('online', () => { flushQueue(); });
+  let cacheTimer = null;
+  function saveCache() {
+    if (!S.api || !S.data || !S.data.block || !S.uid) return;
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(cKey(), JSON.stringify({ ...S.data, logs: Object.values(S.logs), notes: S.notesOn ? Object.values(S.notes) : null, savedAt: new Date().toISOString() }));
+        localStorage.setItem('rep-last-user', S.uid);
+      } catch (e) { /* storage full or blocked */ }
+    }, 300);
+  }
+  function readCache(uid) { try { return JSON.parse(localStorage.getItem(cKey(uid))); } catch (e) { return null; } }
+  function clearLocal(uid) { try { localStorage.removeItem(cKey(uid)); localStorage.removeItem('rep-queue-' + uid); localStorage.removeItem('rep-last-user'); } catch (e) { /* ignore */ } }
+  function syncBar() {
+    const n = (S.queue || []).length;
+    if (n) return `<div class="sync-bar" role="status">${ICON.cloud}<span>${n} change${n === 1 ? '' : 's'} saved on this phone. ${S.offline ? 'They sync when you\'re back online.' : 'Syncing…'}</span></div>`;
+    if (S.offline) return `<div class="sync-bar" role="status">${ICON.cloud}<span>Offline. Showing your saved copy; anything you log is kept on this phone.</span></div>`;
+    return '';
+  }
+
+  // ---------- exercise types, bests and dates ----------
+  const kindOf = (ex) => (ex && ex.kind) || 'weight';
+  const hasData = (l) => !!l && (l.weight !== null && l.weight !== undefined || l.reps !== null && l.reps !== undefined || !!l.done);
+  function bestOf(ex, ls) {
+    const kind = kindOf(ex);
+    if (kind === 'check') return null;
+    if (kind === 'weight') { const t = topWeight(ls); return t === null ? null : { v: t, unit: 'kg' }; }
+    const r = ls.map((l) => Number(l.reps)).filter((x) => Number.isFinite(x) && x > 0);
+    return r.length ? { v: Math.max(...r), unit: kind === 'time' ? 's' : 'reps' } : null;
+  }
+  const fmtBest = (b) => (b ? b.v + ' ' + b.unit : '-');
+  function weekDate(ls) {
+    const t = ls.map((l) => l.logged_at).filter(Boolean).sort().pop();
+    return t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  }
+  function lastText(kind, last) {
+    if (!last) return '-';
+    if (kind === 'check') return last.done ? 'Done' : '-';
+    if (kind === 'reps') return last.reps !== null && last.reps !== undefined ? last.reps + ' reps' : '-';
+    if (kind === 'time') return last.reps !== null && last.reps !== undefined ? last.reps + ' s' : '-';
+    return last.weight !== null || last.reps !== null ? `${last.weight ?? '-'} × ${last.reps ?? '-'}` : '-';
+  }
+
   function indexLogs() {
     S.logs = {}; S.data.logs.forEach((l) => { S.logs[logKey(l.exercise_id, l.week, l.set_number)] = l; });
     S.prevLogs = {}; (S.data.prev?.logs || []).forEach((l) => { S.prevLogs[logKey(l.exercise_id, l.week, l.set_number)] = l; });
+    S.notes = {}; (S.data.notes || []).forEach((n) => { S.notes[n.exercise_id + '|' + n.week] = n; });
   }
   async function loadData() {
-    S.data = await S.api.loadAll();
+    if (!S.uid) { try { S.uid = await S.api.userId(); } catch (e) { try { S.uid = localStorage.getItem('rep-last-user') || null; } catch (e2) { /* ignore */ } } }
+    loadQueue();
+    try { S.data = await S.api.loadAll(); S.offline = false; }
+    catch (e) {
+      const cached = isNetworkError(e) && S.uid ? readCache(S.uid) : null;
+      if (!cached) throw e;
+      S.data = cached; S.offline = true;
+    }
     if (!S.data.prev) S.data.prev = { exercises: [], logs: [] };
+    S.notesOn = Array.isArray(S.data.notes);
     indexLogs();
+    // Changes made offline but not yet synced still show.
+    S.queue.forEach((q) => {
+      if (q.type === 'log') S.logs[logKey(q.row.exercise_id, q.row.week, q.row.set_number)] = { ...q.row };
+      else S.notes[q.row.exercise_id + '|' + q.row.week] = { ...q.row };
+    });
     S.manualWeek = 0;
     refreshWeek();
+    saveCache();
+    if (S.queue.length) setTimeout(flushQueue, 800);
   }
 
   // Turn low-level errors into something a person can act on.
@@ -543,6 +736,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       case 'summary': html = viewSummary(); break;
       case 'shared': html = viewShared(); break;
       case 'share': html = viewShareSend(); break;
+      case 'account': html = viewAccount(); break;
       case 'import': html = viewImport(); break;
     }
     if (S.toast) html += '<div class="toast" role="status">' + esc(S.toast) + '</div>';
@@ -614,21 +808,52 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     </div>`;
   }
 
+  function menuInitial() {
+    const p = S.social && S.social.profile;
+    return ((p && (p.display_name || p.username)) || 'R').trim().slice(0, 1).toUpperCase();
+  }
+  function menuPill() {
+    const unread = S.social && S.social.enabled ? (S.social.shares || []).length : 0;
+    return `<button class="menu-pill" data-action="menu" aria-label="Open menu${unread ? ', ' + unread + ' new shared' : ''}" aria-expanded="${!!S.menu}">${ICON.menu}<span class="avatar sm">${esc(menuInitial())}</span>${unread ? '<span class="pill-dot" aria-hidden="true"></span>' : ''}</button>`;
+  }
   function menuSheet() {
-    if (!S.menu) return '';
+    if (!S.menu) { S.menuShown = false; return ''; }
+    const anim = !S.menuShown; S.menuShown = true;
     const b = S.data.block;
+    const so = S.social;
+    const sharing = so && so.enabled;
+    const unread = sharing ? (so.shares || []).length : 0;
     const canSkip = b && S.week === S.autoWeek && S.data.days.some((d) => dayStarted(d.id, S.week)) && !weekComplete(S.week);
-    return `<div class="sheet-backdrop" data-action="close-menu">
-      <div class="sheet" role="dialog" aria-modal="true" aria-label="Menu" data-stop="1">
-        <div class="topbar-row"><h2 class="display" style="font-size:22px">Menu</h2><button class="icon-btn" data-action="close-menu" aria-label="Close">${ICON.close}</button></div>
-        ${b ? '<button class="btn btn-outline btn-block" data-action="go-edit">Edit this programme</button>' : ''}
-        <button class="btn btn-outline btn-block" data-action="go-new">New programme…</button>
-        ${b && S.social && S.social.enabled ? '<button class="btn btn-outline btn-block" data-action="go-share">Send a workout to a friend</button>' : ''}
-        <button class="btn btn-outline btn-block" data-action="export">Export my data (backup file)</button>
-        <hr>
-        ${canSkip ? `<button class="btn btn-outline btn-block" data-action="skip-week">Skip to week ${S.week + 1} (week ${S.week} unfinished)</button>` : ''}
-        <button class="btn btn-danger btn-block" data-action="signout">${S.api.demo ? 'Reset demo data' : 'Sign out'}</button>
-      </div></div>`;
+    const item = (action, icon, label, on, extra) => `<button class="nav-item ${on ? 'on' : ''}" data-action="${action}" ${on ? 'aria-current="page"' : ''}>${icon}<span>${label}</span>${extra || ''}</button>`;
+    const who = so && so.profile ? `@${esc(so.profile.username)}` : 'Your account';
+    return `<div class="drawer-backdrop ${anim ? 'anim' : ''}" data-action="close-menu">
+      <nav class="drawer ${anim ? 'anim' : ''}" role="dialog" aria-modal="true" aria-label="Menu" data-stop="1">
+        <div class="drawer-top">
+          <span class="drawer-brand"><span class="logo sm">${ICON.logo}</span><b class="display">${esc(APP_NAME)}</b></span>
+          <button class="icon-btn" data-action="close-menu" aria-label="Close menu">${ICON.close}</button>
+        </div>
+        <div class="nav-group">
+          ${item('tab-home', ICON.list, 'Workouts', S.view === 'home')}
+          ${item('tab-progress', ICON.chart, 'Progress', S.view === 'progress')}
+          ${sharing ? item('tab-shared', ICON.users, 'Shared', S.view === 'shared', unread ? `<span class="nav-badge">${unread}</span>` : '') : ''}
+        </div>
+        <div class="nav-group">
+          <span class="nav-label">Programme</span>
+          ${b ? item('go-edit', ICON.pencil, 'Edit this programme', false) : ''}
+          ${item('go-new', ICON.plus, 'New programme', false)}
+          ${b && sharing ? item('go-share', ICON.send, 'Send a workout to a friend', false) : ''}
+          ${canSkip ? item('skip-week', ICON.fwd, `Skip to week ${S.week + 1}`, false) : ''}
+        </div>
+        <div class="nav-group">
+          <span class="nav-label" id="theme-label">Appearance</span>
+          <div class="seg" role="radiogroup" aria-labelledby="theme-label">
+            ${[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button class="seg-btn ${readTheme() === v ? 'on' : ''}" role="radio" aria-checked="${readTheme() === v}" data-action="theme" data-mode="${v}">${l}</button>`).join('')}
+          </div>
+        </div>
+        <div class="drawer-foot">
+          <button class="nav-user" data-action="go-account"><span class="avatar">${esc(menuInitial())}</span><span class="ov-text"><b>${who}</b><span>Account, password, sign out</span></span>${ICON.fwd}</button>
+        </div>
+      </nav></div>`;
   }
   function tabBar(active) {
     const sharing = S.social && S.social.enabled;
@@ -643,9 +868,9 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
   function viewHome() {
     const b = S.data.block;
     const demoNote = S.api.demo ? '<div class="msg info">Demo mode: data is saved in this browser only.</div>' : '';
-    const menuBtn = `<button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button>`;
+    const menuBtn = menuPill();
     if (!b) {
-      return `<header class="topbar"><div class="topbar-row"><span class="eyebrow">${esc(APP_NAME)}</span>${menuBtn}</div></header>
+      return `<header class="topbar"><div class="topbar-row head-left">${menuBtn}<span class="eyebrow">${esc(APP_NAME)}</span></div></header>
         <div class="content">${demoNote}
           <h1 class="display" style="font-size:26px">No programme yet</h1>
           <p class="sub" style="font-size:15px;margin:0">Build it yourself, paste it from AI, or upload a spreadsheet.</p>
@@ -688,7 +913,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const missedNote = !editing && S.data.days.some((d) => dayStarted(d.id, S.week)) && !weekComplete(S.week)
       ? `<p class="sub" style="margin:0">Week ${S.week} stays open until every workout in it is done, so a missed session gets repeated, not skipped.</p>` : '';
     return `<header class="topbar">
-        <div class="topbar-row"><span class="eyebrow">${esc(b.name)}</span>${menuBtn}</div>
+        <div class="topbar-row head-left">${menuBtn}<span class="eyebrow">${esc(b.name)}</span></div>
         <div class="topbar-row">
           <div class="week-switch">
             <button class="icon-btn" data-action="week" data-d="-1" aria-label="Previous week" ${S.week <= 1 ? 'disabled' : ''}>${ICON.back}</button>
@@ -698,7 +923,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
 
         </div>
       </header>
-      <div class="content with-tabbar">${demoNote}
+      <div class="content with-tabbar">${demoNote}${syncBar()}
         ${editing ? `<div class="banner" role="status"><span>Viewing week ${S.week}. Changes go into week ${S.week}.</span><button class="btn btn-outline" data-action="week-now">Back to week ${S.autoWeek}</button></div>` : ''}
         ${finished && !editing ? `<div class="card"><b style="font-size:16px">Your ${b.weeks}-week block is finished</b><span class="sub" style="font-size:14px">Load your coach's next block, or keep logging here as extra weeks. Nothing gets overwritten.</span><button class="btn btn-primary" data-action="go-import">Load next block</button></div>` : ''}
         <h1 class="display" style="font-size:26px">${editing ? 'Week ' + S.week + ' workouts' : 'Workouts this week'}</h1>
@@ -716,18 +941,21 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       const items = dayExercises(d.id).map((ex) => {
         const per = [];
         for (let w = 1; w <= weeks; w++) {
-          const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (l && (l.weight !== null || l.reps !== null)) ls.push(l); }
-          per.push({ w, top: topWeight(ls), reps: ls.map((l) => l.reps ?? '-').join(' / '), has: ls.length > 0 });
+          const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (hasData(l)) ls.push(l); }
+          const bst = bestOf(ex, ls);
+          per.push({ w, top: bst ? bst.v : null, unit: bst ? bst.unit : '', reps: kindOf(ex) === 'check' ? 'Done' : ls.map((l) => l.reps ?? '-').join(' / '), has: ls.length > 0, date: weekDate(ls) });
         }
         const logged = per.filter((p) => p.top !== null);
         const first = logged[0], last = logged[logged.length - 1];
         const diff = first && last ? Math.round((last.top - first.top) * 100) / 100 : null;
         const vals = logged.map((p) => p.top);
         const hi = vals.length ? Math.max(...vals) : 1, lo = vals.length ? Math.min(...vals) * 0.8 : 0;
-        const bars = per.map((p) => `<span class="bar ${p.w === S.autoWeek ? 'now' : ''}" style="height:${p.top !== null ? Math.round(12 + ((p.top - lo) / Math.max(1, hi - lo)) * 36) : 3}px" title="Week ${p.w}${p.top !== null ? ': ' + p.top + ' kg' : ''}"></span>`).join('');
+        const bars = per.map((p) => `<span class="bar ${p.w === S.autoWeek ? 'now' : ''}" style="height:${p.top !== null ? Math.round(12 + ((p.top - lo) / Math.max(1, hi - lo)) * 36) : 3}px" title="Week ${p.w}${p.top !== null ? ': ' + p.top + ' ' + p.unit : ''}"></span>`).join('');
         const open = S.progOpen === ex.id;
-        const table = open ? `<div class="prog-table">${per.filter((p) => p.has).reverse().map((p) => `<div class="hist-row"><span class="wk">Wk ${p.w}</span><span class="kg">${p.top !== null ? esc(p.top) + ' kg' : '-'}</span><span class="reps">${esc(p.reps)}</span></div>`).join('') || '<p class="empty" style="margin:0">Nothing logged yet.</p>'}</div>` : '';
-        const summary = last ? `${esc(last.top)} kg · wk ${last.w}${diff ? ` · <span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : ''}${esc(diff)} kg</span>` : ''}` : 'Nothing logged yet';
+        const table = open ? `<div class="prog-table">${per.filter((p) => p.has).reverse().map((p) => `<div class="hist-row"><span class="wk">Wk ${p.w}${p.date ? `<small>${esc(p.date)}</small>` : ''}</span><span class="kg">${p.top !== null ? esc(p.top) + ' ' + p.unit : '-'}</span><span class="reps">${esc(p.reps)}</span></div>`).join('') || '<p class="empty" style="margin:0">Nothing logged yet.</p>'}</div>` : '';
+        const done = per.filter((x) => x.has).length;
+        const summary = kindOf(ex) === 'check' ? (done ? `Done in ${done} week${done === 1 ? '' : 's'}` : 'Nothing logged yet')
+          : last ? `${esc(last.top)} ${last.unit} · wk ${last.w}${diff ? ` · <span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : ''}${esc(diff)} ${last.unit}</span>` : ''}` : 'Nothing logged yet';
         return `<div class="prog-card">
           <button class="prog-btn" data-action="prog-toggle" data-ex="${esc(ex.id)}" aria-expanded="${open}">
             <span class="grow"><b>${esc(ex.code ? ex.code + ' ' : '')}${esc(ex.name)}</b><span class="sub">${summary}</span></span>
@@ -736,7 +964,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       }).join('');
       return `<h2 class="section-label">${esc(d.name)}</h2>${items}`;
     }).join('');
-    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">${esc(b.name)}</span><h1 class="display" style="font-size:22px">Progress</h1></div><button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button></div></header>
+    return `<header class="topbar"><div class="topbar-row head-left">${menuPill()}<div style="flex:1;min-width:0"><span class="eyebrow">${esc(b.name)}</span><h1 class="display" style="font-size:22px">Progress</h1></div></div></header>
       <div class="content with-tabbar">
         <p class="sub" style="margin:0">Bars show your heaviest set each week. Tap an exercise to see every week.</p>
         ${sections}
@@ -755,6 +983,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const infos = {}; st.members.forEach((m) => { infos[m.id] = lastInfo(m); });
     const single = !st.superset;
     const lastLabel = 'LAST';
+    const k0 = single ? kindOf(st.members[0]) : 'weight';
+    const heads = k0 === 'check' ? ['', ''] : k0 === 'reps' ? ['', 'REPS'] : k0 === 'time' ? ['', 'SECS'] : ['KG', 'REPS'];
     const lastNote = single && infos[st.members[0].id] ? ' "Last" is ' + (infos[st.members[0].id].label === 'Last block' ? 'from your last block.' : infos[st.members[0].id].label.replace('Wk', 'week') + '.') : '';
     const rowHtml = rows.map((row, i) => {
       const ex = row.ex, n = row.n;
@@ -766,7 +996,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       const wVal = dr.weight ?? (log?.weight ?? '');
       const rVal = dr.reps ?? (log?.reps ?? '');
       const pw = proposedWeight(ex, n, info);
-      const lastTxt = last && (last.weight !== null || last.reps !== null) ? `${last.weight ?? '-'} × ${last.reps ?? '-'}` : '-';
+      const kind = kindOf(ex);
+      const lastTxt = lastText(kind, last);
       const roundHead = !single && (i === 0 || rows[i - 1].n !== n) ? `<div class="round-head">Round ${n}</div>` : '';
       const link = !single && !row.lastInRound ? `<div class="straight">${ICON.arrow}<span>straight into ${esc(rows[i + 1]?.ex.code || 'next')}</span></div>` : '';
       const shortName = ex.name.length > 16 ? ex.name.slice(0, 15).trim() + '…' : ex.name;
@@ -774,8 +1005,10 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <div class="set-main">
           <span class="set-n">${single ? n : esc(ex.code)}</span>
           <span class="set-last">${single ? '' : `<small>${esc(shortName)}</small>`}${esc(lastTxt)}</span>
-          <label class="unit-box"><span class="sr-only">${esc(ex.name)} set ${n} weight in kg</span><input class="field numf" id="w-${esc(ex.id)}-${n}" data-input="weight" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="decimal" value="${esc(wVal)}" placeholder="${esc(pw ?? '')}"><span class="unit" aria-hidden="true">kg</span></label>
-          <label class="unit-box"><span class="sr-only">${esc(ex.name)} set ${n} reps</span><input class="field numf" id="r-${esc(ex.id)}-${n}" data-input="reps" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="numeric" value="${esc(rVal)}" placeholder="${esc(last?.reps ?? '')}"><span class="unit" aria-hidden="true">reps</span></label>
+          ${kind === 'check' ? `<span class="kind-span">${log?.done ? 'Done' : 'Tick when done'}</span>` : `${kind === 'weight'
+            ? `<label class="unit-box"><span class="sr-only">${esc(ex.name)} set ${n} weight in kg</span><input class="field numf" id="w-${esc(ex.id)}-${n}" data-input="weight" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="decimal" value="${esc(wVal)}" placeholder="${esc(pw ?? '')}"><span class="unit" aria-hidden="true">kg</span></label>`
+            : `<span class="bw">${kind === 'reps' ? 'Body&shy;weight' : ''}</span>`}
+          <label class="unit-box"><span class="sr-only">${esc(ex.name)} set ${n} ${kind === 'time' ? 'seconds' : 'reps'}</span><input class="field numf" id="r-${esc(ex.id)}-${n}" data-input="reps" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="numeric" value="${esc(rVal)}" placeholder="${esc(last?.reps ?? '')}"><span class="unit" aria-hidden="true">${kind === 'time' ? 'sec' : 'reps'}</span></label>`}
           <button class="icon-btn tick" data-action="log" data-ex="${esc(ex.id)}" data-n="${n}" aria-pressed="${!!log?.done}" aria-label="${log?.done ? 'Undo' : 'Log'} ${esc(ex.name)} set ${n}">${ICON.tick}</button>
         </div>
       </div>${link}`;
@@ -793,9 +1026,11 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const hist = st.members.map((ex) => {
       const lines = [];
       for (let wk = w - 1; wk >= 1; wk--) {
-        const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, wk, n)]; if (l && (l.weight !== null || l.reps !== null)) ls.push(l); }
-        if (!ls.length) continue;
-        lines.push(`<div class="hist-row"><span class="wk">Wk ${wk}</span><span class="kg">${esc(topWeight(ls) ?? '-')} kg</span><span class="reps">${esc(ls.map((l) => l.reps ?? '-').join(' / '))}</span></div>`);
+        const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, wk, n)]; if (hasData(l)) ls.push(l); }
+        const nt = S.notes[ex.id + '|' + wk];
+        if (!ls.length && !(nt && (nt.rpe || nt.note))) continue;
+        const kind = kindOf(ex), d = weekDate(ls);
+        lines.push(`<div class="hist-row"><span class="wk">Wk ${wk}${d ? `<small>${esc(d)}</small>` : ''}</span><span class="kg">${kind === 'check' ? (ls.length ? 'Done' : '-') : esc(fmtBest(bestOf(ex, ls)))}</span><span class="reps">${kind === 'check' ? '' : esc(ls.map((l) => l.reps ?? '-').join(' / '))}</span></div>${nt && (nt.rpe || nt.note) ? `<div class="hist-note">${nt.rpe ? 'RPE ' + esc(nt.rpe) : ''}${nt.rpe && nt.note ? ' · ' : ''}${esc(nt.note || '')}</div>` : ''}`);
       }
       return `${single ? '' : `<span class="hist-name">${esc(ex.code)} ${esc(ex.name)}</span>`}${lines.join('') || '<p class="empty" style="margin:0">No history yet in this block.</p>'}`;
     }).join('');
@@ -836,6 +1071,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <div class="dots" aria-hidden="true">${sts.map((s, i) => `<span class="${stationDone(s) ? 'on' : (i === S.st ? 'here' : '')}"></span>`).join('')}</div>
       </header>
       <div class="content">
+        ${syncBar()}
         ${w !== S.autoWeek ? `<div class="banner" role="status"><span>Editing week ${w}</span><button class="btn btn-outline" data-action="week-now-workout">Back to week ${S.autoWeek}</button></div>` : ''}
         ${titleBlock}
         <div class="timer ${tv.go ? 'go' : ''}" id="timer">
@@ -848,10 +1084,15 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
           <div class="timer-bar" data-t="bar"></div>
         </div>
         <div class="card">
-          <div class="sets-head"><span>${single ? 'SET' : ''}</span><span>${lastLabel}</span><span>KG</span><span>REPS</span><span></span></div>
+          <div class="sets-head"><span>${single ? 'SET' : ''}</span><span>${lastLabel}</span><span>${heads[0]}</span><span>${heads[1]}</span><span></span></div>
           ${rowHtml}
           <button class="rest-sum" data-action="rest-toggle" aria-expanded="${!!S.restOpen}">${ICON.clock}<span>Rest ${restVals.map(fmt).join(' · ')}${changed ? ' (changed)' : ''}</span><span class="edit">${S.restOpen ? 'Done' : 'Edit'}</span></button>
           ${restEditor}
+          ${S.notesOn ? st.members.map((ex) => { const nt = S.notes[ex.id + '|' + w] || {}; return `<div class="feel">
+            <span class="feel-label">${single ? 'How hard was it? (RPE)' : esc(ex.code) + ' · how hard? (RPE)'}</span>
+            <div class="rpe" role="radiogroup" aria-label="RPE for ${esc(ex.name)}">${[6, 7, 8, 9, 10].map((v) => `<button class="rpe-btn ${Number(nt.rpe) === v ? 'on' : ''}" role="radio" aria-checked="${Number(nt.rpe) === v}" data-action="rpe" data-ex="${esc(ex.id)}" data-v="${v}">${v}</button>`).join('')}</div>
+            <label><span class="sr-only">Note for ${esc(ex.name)} today</span><input class="field note-field" id="note-${esc(ex.id)}" data-input="note" data-ex="${esc(ex.id)}" placeholder="Note for today (optional)" value="${esc(nt.note || '')}"></label>
+          </div>`; }).join('') : ''}
           <span class="sub" style="font-size:12px">Dashed boxes show suggested numbers. Tick to log them as they are, or type over them.${lastNote}</span>
         </div>
         <div class="card" style="gap:4px">
@@ -874,19 +1115,20 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const items = dayExercises(day.id).map((ex) => {
       const c = doneSets(ex, w); skipped += ex.sets - c; setsDone += c; setsTotal += ex.sets;
       const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (l?.done) { ls.push(l); volume += (Number(l.weight) || 0) * (Number(l.reps) || 0); } }
-      const top = topWeight(ls);
+      const bst = bestOf(ex, ls);
       const info = lastInfo(ex);
       const prevLs = []; if (info) for (let n = 1; n <= info.sets; n++) { const l = info.src[logKey(info.id, info.week, n)]; if (l) prevLs.push(l); }
-      const prevTop = topWeight(prevLs);
+      const prevB = bestOf(ex, prevLs);
       let cmp = '';
-      if (top !== null && prevTop !== null) {
-        const d = Math.round((top - prevTop) * 100) / 100;
-        if (d > 0) { ups++; cmp = `<span class="chip-up">+${esc(d)} kg</span>`; } else if (d < 0) cmp = `<span class="down">−${esc(-d)} kg</span>`; else cmp = '<span class="sub">Same</span>';
+      if (bst && prevB) {
+        const d = Math.round((bst.v - prevB.v) * 100) / 100;
+        if (d > 0) { ups++; cmp = `<span class="chip-up">+${esc(d)} ${bst.unit}</span>`; } else if (d < 0) cmp = `<span class="down">−${esc(-d)} ${bst.unit}</span>`; else cmp = '<span class="sub">Same</span>';
       }
-      return `<div class="sum-row"><span class="badge">${esc(ex.code || '•')}</span><span class="ov-text"><b>${esc(ex.name)}</b><span>${c} of ${ex.sets} sets${top !== null ? ' · best ' + esc(top) + ' kg' : ''}</span></span><span class="sum-cmp">${cmp}</span></div>`;
+      const nt = S.notes[ex.id + '|' + w];
+      return `<div class="sum-row"><span class="badge">${esc(ex.code || '•')}</span><span class="ov-text"><b>${esc(ex.name)}</b><span>${kindOf(ex) === 'check' ? (c ? 'Done' : 'Not done') : c + ' of ' + ex.sets + ' sets'}${bst ? ' · best ' + esc(fmtBest(bst)) : ''}${nt && nt.rpe ? ' · RPE ' + esc(nt.rpe) : ''}</span></span><span class="sum-cmp">${cmp}</span></div>`;
     }).join('');
     const vol = volume >= 1000 ? (Math.round(volume / 100) / 10) + 't' : Math.round(volume) + ' kg';
-    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">Week ${w} · ${esc(day.name)}</span><h1 class="display" style="font-size:24px">Workout done</h1></div></div></header>
+    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">Week ${w} · ${esc(day.name)} · ${esc(new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}</span><h1 class="display" style="font-size:24px">Workout done</h1></div></div></header>
       <div class="content">
         <div class="sum-hero">
           <div class="sum-stat"><b>${setsDone}/${setsTotal}</b><span>Sets</span></div>
@@ -894,6 +1136,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
           <div class="sum-stat"><b>${ups}</b><span>Lifts up</span></div>
         </div>
         ${skipped ? `<div class="msg warn">${skipped} set${skipped === 1 ? '' : 's'} left unticked. Tap "Back to workout" if you did ${skipped === 1 ? 'it' : 'them'}.</div>` : ''}
+        ${syncBar()}
         <div class="card" style="gap:2px">${items}</div>
         <p class="sign-off">Rep, repeat.</p>
       </div>
@@ -901,6 +1144,60 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <button class="btn btn-outline" style="flex:1" data-action="summary-back">Back to workout</button>
         <button class="btn btn-primary" style="flex:1" data-action="summary-done">Done</button>
       </nav>`;
+  }
+
+
+  function viewAccount() {
+    const A = S.acct || (S.acct = {});
+    const so = S.social;
+    const m = (k) => (A[k] ? `<div class="msg ${A[k].type}" role="alert">${esc(A[k].text)}</div>` : '');
+    const profileCard = so && so.enabled ? (so.profile ? `<div class="card">
+          <h2 class="section-label">Profile</h2>
+          <div class="form">
+            <label>Username<input class="field" id="ac-username" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(A.uname ?? so.profile.username)}"></label>
+            <label>Name friends see<input class="field" id="ac-display" autocomplete="given-name" value="${esc(A.disp ?? so.profile.display_name ?? '')}"></label>
+          </div>
+          ${m('profileMsg')}
+          <button class="btn btn-primary btn-block" data-action="acct-save-profile" ${A.busyP ? 'disabled' : ''}>${A.busyP ? 'Saving…' : 'Save profile'}</button>
+        </div>` : `<div class="card"><h2 class="section-label">Profile</h2><span class="sub" style="font-size:14px">You haven't chosen a username yet.</span><button class="btn btn-outline btn-block" data-action="tab-shared">Choose a username</button></div>`) : '';
+    return `<header class="topbar"><div class="topbar-row">
+        ${menuPill()}
+        <div style="flex:1;min-width:0"><span class="eyebrow">${so && so.profile ? '@' + esc(so.profile.username) : 'Account'}</span><h1 class="display" style="font-size:22px">Your account</h1></div>
+      </div></header>
+      <div class="content">
+        <div class="card">
+          <h2 class="section-label">Email</h2>
+          <b style="font-size:17px;word-break:break-all">${esc(A.email || '…')}</b>
+          <span class="sub" style="font-size:13px">This is the email you sign in with.</span>
+        </div>
+        ${profileCard}
+        <div class="card">
+          <h2 class="section-label">Change password</h2>
+          <div class="form">
+            <label>New password<span class="pw-box"><input class="field" id="ac-pw" type="${A.showPw ? 'text' : 'password'}" autocomplete="new-password" placeholder="At least 10 characters" value="${esc(A.pw || '')}"><button type="button" class="btn btn-ghost" data-action="acct-pw-toggle" aria-pressed="${!!A.showPw}">${A.showPw ? 'Hide' : 'Show'}</button></span></label>
+            <label>Confirm new password<input class="field" id="ac-pw2" type="${A.showPw ? 'text' : 'password'}" autocomplete="new-password" value="${esc(A.pw2 || '')}"></label>
+          </div>
+          ${m('pwMsg')}
+          <button class="btn btn-primary btn-block" data-action="acct-save-pw" ${A.busyW ? 'disabled' : ''}>${A.busyW ? 'Saving…' : 'Change password'}</button>
+        </div>
+        <div class="card">
+          <h2 class="section-label">Your data</h2>
+          <button class="btn btn-outline btn-block" data-action="export">Export my data (backup file)</button>
+          <label class="btn btn-outline btn-block file-btn">Restore from a backup file<input type="file" id="restore-file" accept=".json,application/json" class="sr-only"></label>
+          ${A.restore ? `<div class="msg info"><b>Restore ${A.restore.blocks} programme${A.restore.blocks === 1 ? '' : 's'} and ${A.restore.sets} logged sets?</b><br>They're added alongside what you already have. ${S.data.block ? 'Your current programme stays active.' : "The backup's active programme becomes active."}</div>
+            <div style="display:flex;gap:8px"><button class="btn btn-outline" style="flex:1" data-action="acct-restore-cancel">Cancel</button><button class="btn btn-primary" style="flex:2" data-action="acct-restore-go" ${A.busyR ? 'disabled' : ''}>${A.busyR ? 'Restoring…' : 'Restore'}</button></div>` : ''}
+          ${m('dataMsg')}
+          <button class="btn btn-danger btn-block" data-action="signout">${S.api.demo ? 'Reset demo data' : 'Sign out'}</button>
+        </div>
+        <div class="card">
+          <h2 class="section-label">Delete account</h2>
+          ${A.confirmDelete ? `<span style="font-size:14px;line-height:1.45">This permanently deletes your account and everything in it: programmes, logs, notes, your username and shared items. It can't be undone. Export a backup first if you might want your data.</span>
+            <div class="form"><label>Type DELETE to confirm<input class="field" id="ac-del" autocapitalize="characters" autocomplete="off"></label></div>
+            ${m('delMsg')}
+            <div style="display:flex;gap:8px"><button class="btn btn-outline" style="flex:1" data-action="acct-del-cancel">Cancel</button><button class="btn btn-danger-solid" style="flex:2" data-action="acct-del-go" ${A.busyD ? 'disabled' : ''}>${A.busyD ? 'Deleting…' : 'Delete for good'}</button></div>`
+          : '<button class="btn btn-danger btn-block" data-action="acct-del-start">Delete my account</button>'}
+        </div>
+      </div>${menuSheet()}`;
   }
 
   // ---------- sharing: usernames, send a workout, Shared inbox ----------
@@ -928,7 +1225,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const d = Math.round(h / 24); return d === 1 ? 'yesterday' : d + ' days ago';
   }
   // A shareable copy without database ids.
-  function shareableDay(d) { return { name: d.name, exercises: d.exercises.map((e) => ({ code: e.code, name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, section: e.section || '', rest_seconds: e.rest_seconds.slice() })) }; }
+  function shareableDay(d) { return { name: d.name, exercises: d.exercises.map((e) => ({ code: e.code, name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, section: e.section || '', kind: e.kind || 'weight', rest_seconds: e.rest_seconds.slice() })) }; }
 
   function viewUsernameSetup() {
     const so = S.social;
@@ -948,7 +1245,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
   function viewShared() {
     const so = S.social;
     if (!so || !so.enabled) { S.view = 'home'; return viewHome(); }
-    const header = `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">${so.profile ? '@' + esc(so.profile.username) : 'Sharing'}</span><h1 class="display" style="font-size:22px">Shared</h1></div><button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button></div></header>`;
+    const header = `<header class="topbar"><div class="topbar-row head-left">${menuPill()}<div style="flex:1;min-width:0">${so.profile ? `<button class="eyebrow linklike" data-action="go-account">@${esc(so.profile.username)} · Account</button>` : '<span class="eyebrow">Sharing</span>'}<h1 class="display" style="font-size:22px">Shared</h1></div></div></header>`;
     if (!so.profile) return header + `<div class="content with-tabbar">${viewUsernameSetup()}</div>${tabBar('shared')}${menuSheet()}`;
     const msg = so.msg ? `<div class="msg ${so.msg.type}" role="alert">${esc(so.msg.text)}</div>` : '';
     const inbox = so.shares.length ? so.shares.map((s) => {
@@ -1005,7 +1302,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     exs.forEach((e) => { const c = String(e.code || '').trim().toUpperCase(); const L = c.match(/^([A-Z])/); if (L) max = Math.max(max, L[1].charCodeAt(0)); });
     return String.fromCharCode(Math.min(90, max + 1));
   }
-  function blankExercise(exs) { return { code: nextCode(exs || []), name: '', sets: 3, reps: '8-12', tempo: '', note: '', section: '', rest_seconds: [DEFAULT_REST, DEFAULT_REST, DEFAULT_REST] }; }
+  function blankExercise(exs) { return { code: nextCode(exs || []), name: '', sets: 3, reps: '8-12', tempo: '', note: '', section: '', kind: 'weight', rest_seconds: [DEFAULT_REST, DEFAULT_REST, DEFAULT_REST] }; }
   function draftFromData() {
     const b = S.data.block;
     return {
@@ -1013,7 +1310,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       days: S.data.days.map((d) => ({
         id: d.id, name: d.name,
         exercises: dayExercises(d.id).map((e) => ({
-          id: e.id, code: e.code || '', name: e.name, sets: e.sets, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', section: e.section || '',
+          id: e.id, code: e.code || '', name: e.name, sets: e.sets, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', section: e.section || '', kind: e.kind || 'weight',
           rest_seconds: e.rest_seconds && e.rest_seconds.length ? e.rest_seconds.slice() : parseRestList('', e.sets)
         }))
       }))
@@ -1070,7 +1367,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if (!rows.length) return { error: 'The file is empty.' };
     const head = rows[0].map((h) => String(h).trim().toLowerCase());
     const col = (...names) => head.findIndex((h) => names.includes(h));
-    const ci = { day: col('day', 'session', 'workout'), code: col('code', 'order', 'id'), name: col('exercise', 'name', 'exercise name'), sets: col('sets'), reps: col('reps', 'rep range'), tempo: col('tempo'), rest: col('rest', 'rest (m:ss)'), note: col('note', 'notes', 'coach note'), section: col('section') };
+    const ci = { day: col('day', 'session', 'workout'), code: col('code', 'order', 'id'), name: col('exercise', 'name', 'exercise name'), sets: col('sets'), reps: col('reps', 'rep range'), tempo: col('tempo'), rest: col('rest', 'rest (m:ss)'), note: col('note', 'notes', 'coach note'), section: col('section'), kind: col('type', 'kind') };
     if (ci.name < 0 || ci.sets < 0) return { error: 'The first row needs column headings, including "exercise" and "sets". Download the template to see the layout.' };
     const res = { name: (fileName || '').replace(/\.[^.]+$/, ''), days: [], warnings: [] };
     const byName = {};
@@ -1082,7 +1379,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       if (!byName[dayName]) { byName[dayName] = { name: dayName, exercises: [] }; res.days.push(byName[dayName]); }
       const day = byName[dayName];
       const sets = Math.min(20, Math.max(1, parseInt(get('sets'), 10) || 3));
-      day.exercises.push({ code: get('code') || nextCode(day.exercises), name, sets, reps: get('reps'), tempo: get('tempo'), note: get('note'), section: get('section'), rest_seconds: parseRestList(get('rest'), sets) });
+      day.exercises.push({ code: get('code') || nextCode(day.exercises), name, sets, reps: get('reps'), tempo: get('tempo'), note: get('note'), section: get('section'), rest_seconds: parseRestList(get('rest'), sets), kind: kindFromText(get('kind')) || inferKind(name, get('reps')) });
     });
     if (!res.days.length) return { error: 'No exercises found in the file.' };
     return { parsed: res };
@@ -1203,6 +1500,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
             <label>Tempo<input class="field" id="ie-${I.day}-${j}-tempo" data-input="imp-ex" data-j="${j}" data-f="tempo" value="${esc(e.tempo)}" placeholder="optional"></label>
           </div>
           <label class="imp-full">Rest after each set<input class="field" id="ie-${I.day}-${j}-rest" data-input="imp-ex" data-j="${j}" data-f="rest" value="${esc(e.rest_seconds.map(fmt).join(', '))}" placeholder="2:00"></label>
+          <label class="imp-full">Type<select class="field" id="ie-${I.day}-${j}-kind" data-input="imp-ex" data-j="${j}" data-f="kind">${Object.entries(KIND_NAMES).map(([v, l]) => `<option value="${v}" ${(e.kind || 'weight') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <label class="imp-full">Note<input class="field" id="ie-${I.day}-${j}-note" data-input="imp-ex" data-j="${j}" data-f="note" value="${esc(e.note)}" placeholder="optional"></label>
           <div class="imp-tools">
             ${j > 0 && !sameAsPrev ? `<button class="btn btn-ghost" data-action="imp-ss" data-j="${j}">Superset with above</button>` : '<span></span>'}
@@ -1246,13 +1544,26 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const k = logKey(ex.id, S.week, n);
     const prev = S.logs[k];
     const row = { exercise_id: ex.id, week: S.week, set_number: n, weight: prev?.weight ?? null, reps: prev?.reps ?? null, rest_seconds: prev?.rest_seconds ?? null, done: prev?.done ?? false, ...patch };
-    S.logs[k] = { ...(prev || {}), ...row };
+    S.logs[k] = { ...(prev || {}), ...row, logged_at: prev?.logged_at || new Date().toISOString() };
+    if (S.queue && S.queue.length) { enqueue('log', row); saveCache(); flushQueue(); return; }
     try {
       const saved = await S.api.upsertLog(row);
-      S.logs[k] = saved;
+      S.logs[k] = saved; saveCache();
     } catch (e) {
-      if (prev) S.logs[k] = prev; else delete S.logs[k];
-      toast('Not saved. ' + friendlyError(e));
+      if (isNetworkError(e)) { enqueue('log', row); S.offline = true; saveCache(); render(); }
+      else { if (prev) S.logs[k] = prev; else delete S.logs[k]; toast('Not saved. ' + friendlyError(e)); }
+    }
+  }
+
+  async function saveNote(ex, patch) {
+    const k = ex.id + '|' + S.week; const prev = S.notes[k];
+    const row = { exercise_id: ex.id, week: S.week, rpe: prev?.rpe ?? null, note: prev?.note ?? '', ...patch };
+    S.notes[k] = { ...(prev || {}), ...row };
+    if (S.queue && S.queue.length) { enqueue('note', row); saveCache(); flushQueue(); return; }
+    try { S.notes[k] = await S.api.upsertNote(row); saveCache(); }
+    catch (e) {
+      if (isNetworkError(e)) { enqueue('note', row); S.offline = true; saveCache(); render(); }
+      else { if (prev) S.notes[k] = prev; else delete S.notes[k]; toast('Note not saved. ' + friendlyError(e)); render(); }
     }
   }
 
@@ -1265,8 +1576,9 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if (log?.done) { await saveSet(ex, n, { done: false }); render(); return; }
     const info = lastInfo(ex);
     const dr = S.drafts[k] || {};
-    const weight = num(dr.weight) ?? log?.weight ?? proposedWeight(ex, n, info) ?? null;
-    const reps = num(dr.reps) ?? log?.reps ?? lastSet(info, n)?.reps ?? null;
+    const kind = kindOf(ex);
+    const weight = kind === 'weight' ? (num(dr.weight) ?? log?.weight ?? proposedWeight(ex, n, info) ?? null) : null;
+    const reps = kind === 'check' ? null : (num(dr.reps) ?? log?.reps ?? lastSet(info, n)?.reps ?? null);
     const rest = restAfter(st, row);
     delete S.drafts[k];
     const p = saveSet(ex, n, { weight, reps, rest_seconds: rest, done: true });
@@ -1297,7 +1609,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if (!el) return;
     if (el.hasAttribute('disabled')) return;
     const a = el.dataset.action;
-    if ((a === 'close-ov' || a === 'close-menu') && ev.target.closest('[data-stop]') && el.classList.contains('sheet-backdrop')) return;
+    if ((a === 'close-ov' || a === 'close-menu') && ev.target.closest('[data-stop]') && (el.classList.contains('sheet-backdrop') || el.classList.contains('drawer-backdrop'))) return;
     const st = S.view === 'workout' ? currentStation() : null;
     switch (a) {
       case 'pw-toggle': {
@@ -1306,7 +1618,9 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         S.auth.showPw = !S.auth.showPw; render(); break;
       }
       case 'auth-mode': S.auth.mode = el.dataset.mode; S.auth.msg = null; if (S.auth.vals) { S.auth.vals.pw = ''; S.auth.vals.pw2 = ''; } render(); break;
-      case 'signout': S.menu = false; stopTimer(); S.social = null; await S.api.signOut(); if (S.api.demo) { await loadData(); await loadSocial(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
+      case 'signout':
+        if (S.queue && S.queue.length) { toast(`${S.queue.length} change${S.queue.length === 1 ? '' : 's'} not synced yet. Get online first, then sign out.`); break; }
+        S.menu = false; stopTimer(); S.social = null; if (!S.api.demo) clearLocal(S.uid); S.uid = null; await S.api.signOut(); if (S.api.demo) { await loadData(); await loadSocial(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
       case 'menu': S.menu = true; render(); break;
       case 'close-menu': S.menu = false; render(); break;
       case 'tab-home': S.view = 'home'; S.menu = false; render(); window.scrollTo(0, 0); break;
@@ -1387,6 +1701,64 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         if (!p.days.length || !p.days.some((d) => d.exercises.length)) { S.imp.msg = { type: 'err', text: 'No exercises found. Each exercise line needs: code | name | sets | reps.' }; render(); break; }
         S.imp.parsed = p; S.imp.day = 0; S.imp.msg = null; render(); window.scrollTo(0, 0); break;
       }
+      case 'theme': setTheme(el.dataset.mode); render(); break;
+      case 'rpe': {
+        const ex = exById(el.dataset.ex); if (!ex) break;
+        const v = Number(el.dataset.v), cur = Number(S.notes[ex.id + '|' + S.week]?.rpe);
+        const p = saveNote(ex, { rpe: cur === v ? null : v }); render(); await p; break;
+      }
+      case 'acct-restore-cancel': S.acct.restore = null; render(); break;
+      case 'acct-restore-go': {
+        const A = S.acct; A.busyR = true; A.dataMsg = null; render();
+        try { const r = await S.api.restoreBackup(A.restore.data, !S.data.block); await loadData(); A.restore = null; A.dataMsg = { type: 'ok', text: `Restored ${r.blocks} programme${r.blocks === 1 ? '' : 's'} and ${r.sets} logged sets.` }; }
+        catch (e) { A.dataMsg = { type: 'err', text: 'Restore failed. ' + friendlyError(e) }; }
+        A.busyR = false; render(); break;
+      }
+      case 'acct-del-start': S.acct.confirmDelete = true; S.acct.delMsg = null; render(); break;
+      case 'acct-del-cancel': S.acct.confirmDelete = false; render(); break;
+      case 'acct-del-go': {
+        const A = S.acct;
+        if (String(document.getElementById('ac-del')?.value || '').trim().toUpperCase() !== 'DELETE') { A.delMsg = { type: 'err', text: 'Type DELETE to confirm.' }; render(); break; }
+        A.busyD = true; render();
+        try {
+          const uid = S.uid; await S.api.deleteAccount(); clearLocal(uid);
+          S.social = null; S.queue = []; S.uid = null; S.acct = {};
+          if (S.api.demo) { await loadData(); await loadSocial(); S.view = 'home'; render(); toast('Demo account deleted and reset'); }
+          else { S.view = 'auth'; S.auth.mode = 'signin'; S.auth.msg = { type: 'ok', text: 'Your account and all its data have been deleted.' }; render(); }
+        } catch (e) { A.delMsg = { type: 'err', text: /delete_my_account|function|schema cache|PGRST20/i.test(String(e.message)) ? 'Account deletion needs a one-time database update: run supabase/update-2.sql in Supabase.' : friendlyError(e) }; A.busyD = false; render(); }
+        break;
+      }
+      case 'go-account':
+        S.menu = false; S.acct = {}; S.view = 'account'; render(); window.scrollTo(0, 0);
+        try { S.acct.email = await S.api.userEmail(); render(); } catch (e) { /* leave blank */ }
+        break;
+      case 'acct-pw-toggle': {
+        const A = S.acct; A.pw = document.getElementById('ac-pw')?.value || ''; A.pw2 = document.getElementById('ac-pw2')?.value || '';
+        A.showPw = !A.showPw; render(); break;
+      }
+      case 'acct-save-profile': {
+        const A = S.acct, so = S.social;
+        const name = cleanUsername(document.getElementById('ac-username')?.value);
+        const disp = String(document.getElementById('ac-display')?.value || '').trim();
+        A.uname = name; A.disp = disp; A.profileMsg = null;
+        if (!/^[a-z0-9_]{3,20}$/.test(name)) { A.profileMsg = { type: 'err', text: 'Use 3 to 20 lowercase letters, numbers or _.' }; render(); break; }
+        A.busyP = true; render();
+        try {
+          so.profile = await S.api.updateProfile(name, disp); A.uname = undefined; A.disp = undefined;
+          A.profileMsg = { type: 'ok', text: 'Saved. Friends can now find you as @' + name + '.' };
+        } catch (e) { A.profileMsg = { type: 'err', text: /duplicate|23505|unique/i.test(String(e.message || e.code)) ? 'That username is taken. Try another.' : friendlyError(e) }; }
+        A.busyP = false; render(); break;
+      }
+      case 'acct-save-pw': {
+        const A = S.acct;
+        A.pw = document.getElementById('ac-pw')?.value || ''; A.pw2 = document.getElementById('ac-pw2')?.value || ''; A.pwMsg = null;
+        if (A.pw.length < 10) { A.pwMsg = { type: 'err', text: 'Use at least 10 characters.' }; render(); break; }
+        if (A.pw !== A.pw2) { A.pwMsg = { type: 'err', text: "The two passwords don't match." }; render(); break; }
+        A.busyW = true; render();
+        try { await S.api.updatePassword(A.pw); A.pw = ''; A.pw2 = ''; A.pwMsg = { type: 'ok', text: 'Password changed. Use the new one next time you sign in.' }; }
+        catch (e) { A.pwMsg = { type: 'err', text: /reauth|nonce|recent/i.test(String(e.message)) ? 'For security, sign out and back in, then change your password straight away.' : friendlyError(e) }; }
+        A.busyW = false; render(); break;
+      }
       case 'tab-shared':
         S.view = 'shared'; S.menu = false; if (S.social) S.social.msg = null; render(); window.scrollTo(0, 0);
         try { await refreshShares(); render(); } catch (e) { /* keep what we have */ }
@@ -1437,7 +1809,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       case 'sh-add': {
         const s = S.social.shares.find((x) => x.id === el.dataset.id); if (!s) break;
         const p = s.programme || {};
-        const days = (p.days || []).map((d) => ({ name: d.name, exercises: (d.exercises || []).map((e) => ({ code: e.code || '', name: e.name || '', sets: Number(e.sets) || 3, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', section: e.section || '', rest_seconds: Array.isArray(e.rest_seconds) && e.rest_seconds.length ? e.rest_seconds.slice() : parseRestList('', Number(e.sets) || 3) })) }));
+        const days = (p.days || []).map((d) => ({ name: d.name, exercises: (d.exercises || []).map((e) => ({ code: e.code || '', name: e.name || '', sets: Number(e.sets) || 3, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', section: e.section || '', kind: e.kind || inferKind(e.name, e.reps), rest_seconds: Array.isArray(e.rest_seconds) && e.rest_seconds.length ? e.rest_seconds.slice() : parseRestList('', Number(e.sets) || 3) })) }));
         if (p.kind === 'day' && S.data.block) {
           // Add the shared day to the current programme, then review in the editor.
           S.imp = newImp('edit'); S.imp.parsed = draftFromData(); S.imp.weeks = S.data.block.weeks;
@@ -1553,6 +1925,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if (kind === 'weight' || kind === 'reps') {
       const k = logKey(el.dataset.ex, S.week, Number(el.dataset.n));
       S.drafts[k] = { ...(S.drafts[k] || {}), [kind]: el.value };
+    } else if (kind === 'note') {
+      const k = el.dataset.ex + '|' + S.week; S.notes[k] = { ...(S.notes[k] || { exercise_id: el.dataset.ex, week: S.week, rpe: null }), note: el.value };
     } else if (kind === 'imp-text') S.imp.text = el.value;
     else if (kind === 'imp-name') S.imp.parsed.name = el.value;
     else if (kind === 'imp-dayname') S.imp.parsed.days[S.imp.day].name = el.value;
@@ -1562,6 +1936,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       const f = el.dataset.f;
       if (f === 'sets') { if (el.value.trim() === '') return; const s = Math.min(20, Math.max(1, parseInt(el.value, 10) || 1)); e.sets = s; e.rest_seconds = parseRestList(e.rest_seconds.map(fmt).join(','), s); }
       else if (f === 'rest') e.rest_seconds = parseRestList(el.value, e.sets);
+      else if (f === 'kind') { e.kind = el.value; if (el.value === 'check' && e.sets > 1) { e.sets = 1; e.rest_seconds = e.rest_seconds.slice(0, 1); } }
       else e[f] = el.value;
     }
   }
@@ -1570,7 +1945,18 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
   function onChange(ev) {
     const el = ev.target; const kind = el.dataset && el.dataset.input;
     if (el.id === 'csv-file' && el.files && el.files[0]) { handleSheetFile(el.files[0]); return; }
-    if (kind === 'imp-ex' && (el.dataset.f === 'sets' || el.dataset.f === 'rest' || el.dataset.f === 'code')) { render(); return; }
+    if (el.id === 'restore-file' && el.files && el.files[0]) {
+      const A = S.acct; A.dataMsg = null;
+      el.files[0].text().then((t) => {
+        let d = null; try { d = JSON.parse(t); } catch (e) { /* not JSON */ }
+        if (!d || !Array.isArray(d.blocks) || !Array.isArray(d.exercises)) { A.dataMsg = { type: 'err', text: "That file isn't a Rep-eters backup. Use a file from Export my data." }; render(); return; }
+        const exIds = new Set(d.exercises.map((e) => e.id));
+        A.restore = { data: d, blocks: d.blocks.length, sets: (d.set_logs || []).filter((l) => exIds.has(l.exercise_id)).length }; render();
+      });
+      return;
+    }
+    if (kind === 'note') { const ex = exById(el.dataset.ex); if (ex) saveNote(ex, { note: String(el.value || '').trim() }); return; }
+    if (kind === 'imp-ex' && (el.dataset.f === 'sets' || el.dataset.f === 'rest' || el.dataset.f === 'code' || el.dataset.f === 'kind')) { render(); return; }
     if (kind !== 'weight' && kind !== 'reps') return;
     const ex = exById(el.dataset.ex); if (!ex) return;
     const n = Number(el.dataset.n); const k = logKey(ex.id, S.week, n);
@@ -1580,6 +1966,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
   // Typed rest time: commit when the box loses focus or on Enter/Done.
   document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'timer-input' && S.timerEdit) applyTimerInput(ev.target.value); });
   document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && S.menu) { S.menu = false; render(); return; }
     if (ev.target && ev.target.id === 'timer-input') {
       if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
       else if (ev.key === 'Escape') { S.timerEdit = false; render(); }
@@ -1614,7 +2001,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
 
   async function afterLogin() {
     S.view = 'loading'; render();
-    try { await loadData(); await loadSocial(); S.view = 'home'; }
+    try { await loadData(); if (!S.offline) await loadSocial(); S.view = 'home'; }
     catch (e) { S.view = 'auth'; S.auth.msg = { type: 'err', text: 'Signed in, but loading failed: ' + (e.message || 'error') }; }
   }
 
@@ -1633,16 +2020,18 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     S.api.onAuth((ev) => {
       if (ev === 'PASSWORD_RECOVERY') { recovering = true; S.auth.mode = 'newpw'; S.view = 'auth'; render(); }
     });
-    try {
-      S.session = await S.api.session();
-      if (recovering) { S.auth.mode = 'newpw'; S.view = 'auth'; }
-      else if (S.session) { await afterLogin(); }
-      else S.view = 'auth';
-    } catch (e) { S.view = 'auth'; S.auth.msg = { type: 'err', text: e.message || 'Could not reach the server.' }; }
+    let sessionErr = null;
+    try { S.session = await S.api.session(); } catch (e) { S.session = null; sessionErr = e; }
+    let lastUser = null; try { lastUser = localStorage.getItem('rep-last-user'); } catch (e) { /* ignore */ }
+    const offlineOk = !DEMO && lastUser && readCache(lastUser) && (navigator.onLine === false || (sessionErr && isNetworkError(sessionErr)));
+    if (recovering) { S.auth.mode = 'newpw'; S.view = 'auth'; }
+    else if (S.session) { await afterLogin(); }
+    else if (offlineOk) { S.uid = lastUser; await afterLogin(); }
+    else { S.view = 'auth'; if (sessionErr) S.auth.msg = { type: 'err', text: friendlyError(sessionErr) }; }
     render();
   })();
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 })();

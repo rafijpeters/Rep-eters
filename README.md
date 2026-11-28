@@ -70,7 +70,7 @@ Open the site, create your account, confirm the email, then **Share → Add to H
 
 ## Setting up a programme
 
-Menu (⋯) → **New programme…** gives three options:
+Menu (top-left ☰ button) → **New programme…** gives three options:
 
 - **Build it yourself:** add days and exercises in the app. The exercise box suggests popular exercises as you type, or type any name. Use **Superset with above** to pair exercises (B1, B2).
 - **Paste from AI:** see below.
@@ -112,6 +112,26 @@ One-time setup: in Supabase, open **SQL Editor → New query**, paste all of `su
 - **Receive:** a sent workout appears under **Sent to you**. **Add to my programme** adds a single day to your current programme; a whole programme opens as a new programme to review and save.
 - Friends only ever get a copy of the exercises, sets, reps and rest. They never see your weights, logs or history.
 
+## Works with no signal
+
+- Open the app once with signal (and add it to your home screen). After that it opens with no internet at all.
+- Your programme, history and last numbers are kept on the phone, so everything shows offline.
+- Anything you log offline (sets, weights, notes, RPE) is saved on the phone straight away and synced automatically when you're back online. A bar shows how many changes are waiting.
+- Sign out is blocked while changes are waiting, so nothing gets lost.
+
+## Exercise types, notes and dates
+
+- Each exercise has a type, set in **Edit this programme**: weight x reps, reps only (bodyweight), time in seconds, or tick when done (good for warm-ups).
+- Under the sets you can pick how hard it felt (RPE 6-10) and add a short note. Both show in that exercise's history.
+- History and Progress show the date each week was done.
+
+## Backups and deleting your account
+
+- **Account → Export my data** downloads a backup file. **Restore from a backup file** adds a backup back in.
+- **Account → Delete my account** permanently removes your account and everything in it.
+
+One-time setup for these: run `supabase/update-2.sql` in the Supabase SQL Editor (safe to run more than once).
+
 ## How weeks work
 
 Weeks follow your sessions, not the calendar. A week moves on only when every workout in it has been started, so if you miss a week you repeat it. To move on anyway, use Menu → Move on to the next week.
@@ -128,5 +148,6 @@ Home → **Export my data** downloads everything as a JSON file. Doing this once
 | `config.js` | Your Supabase URL and anon key |
 | `supabase/schema.sql` | Database tables and privacy rules |
 | `supabase/social.sql` | Usernames and shared workouts (run once to turn on sharing) |
+| `supabase/update-2.sql` | Exercise types, notes/RPE and account deletion (run once) |
 | `.github/workflows/keepalive.yml` | Daily ping so the free database doesn't pause |
 | `sw.js`, `manifest.webmanifest`, `icon*` | Home-screen app support |
