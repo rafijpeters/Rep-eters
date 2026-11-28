@@ -23,13 +23,15 @@
     down: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
     fwd: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>',
     tick: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
-    clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5A6170" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M10 2h4"/></svg>',
+    clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M10 2h4"/></svg>',
     more: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
     chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
     up: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>',
     trash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+    pencil: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>',
+    arrow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
     close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    logo: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>'
+    logo: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>'
   };
 
   // ---------- programme text parser ----------
@@ -401,7 +403,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     return m || 'Something went wrong. Please try again.';
   }
 
-  function toast(msg) { S.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 3200); }
+  function toast(msg) { S.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; const el = document.querySelector('.toast'); if (el) el.remove(); }, 2400); }
 
   // ---------- timer, sound, wake lock ----------
   let audioCtx = null, tickHandle = null, wakeLock = null;
@@ -418,14 +420,14 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       });
     } catch (e) { /* ignore */ }
   }
-  function startTimer(secs) { S.timer = { end: Date.now() + secs * 1000, state: 'running' }; ensureTick(); }
+  function startTimer(secs) { S.timer = { end: Date.now() + secs * 1000, state: 'running', total: secs }; ensureTick(); }
   function ensureTick() { clearInterval(tickHandle); tickHandle = setInterval(updateTimerDom, 250); updateTimerDom(); }
   function stopTimer(state) { clearInterval(tickHandle); S.timer = { end: 0, state: state || 'idle' }; }
   function timerRemaining() { return Math.max(0, Math.ceil((S.timer.end - Date.now()) / 1000)); }
   function idleTimerSeconds() { const p = restPoint(); return p ? p.secs : DEFAULT_REST; }
   function timerView() {
     if (S.timer.state === 'running') return { label: 'RESTING', time: fmt(timerRemaining()), go: false, secs: timerRemaining() };
-    if (S.timer.state === 'go') return { label: 'GO: NEXT SET', time: '0:00', go: true, secs: idleTimerSeconds() };
+    if (S.timer.state === 'go') return { label: 'REST OVER', time: 'Go', go: true, secs: idleTimerSeconds() };
     return { label: 'REST TIMER', time: fmt(idleTimerSeconds()), go: false, secs: idleTimerSeconds() };
   }
   function updateTimerDom() {
@@ -437,10 +439,16 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const el = document.getElementById('timer');
     if (!el) return;
     const v = timerView();
+    const running = S.timer.state === 'running';
+    const rem = running ? timerRemaining() : 0;
     el.classList.toggle('go', v.go);
+    el.classList.toggle('warn', running && rem <= 10);
     el.querySelector('[data-t=label]').textContent = S.timerEdit ? 'TYPE A TIME' : v.label;
     const t = el.querySelector('[data-t=time]'); if (t) t.textContent = v.time;
-    const mb = el.querySelector('[data-t=main]'); if (mb) mb.textContent = S.timer.state === 'running' ? 'Skip' : 'Start';
+    const mb = el.querySelector('[data-t=main]'); if (mb) mb.textContent = running ? 'Skip' : (S.timer.state === 'go' ? 'Again' : 'Start');
+    const bar = el.querySelector('[data-t=bar]');
+    if (bar) bar.style.width = running ? Math.max(0, Math.min(100, (rem / Math.max(rem, S.timer.total || rem || 1)) * 100)) + '%' : '0%';
+    const pb = document.querySelector('.bottom-nav .btn-primary'); if (pb) pb.classList.toggle('pulse', S.timer.state === 'go');
   }
   // Typed times: "2" = 2 min, "90" = 90 s, "130" = 1:30, "2:15" = 2:15.
   function parseTimerInput(v) {
@@ -522,7 +530,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <form class="form" data-form="${mode}">
           ${mode === 'create' ? '<label>First name<input class="field" id="f-name" name="name" autocomplete="given-name" value="' + esc(S.auth.vals?.name || '') + '" required></label>' : ''}
           <label>Email<input class="field" id="f-email" type="email" name="email" autocomplete="email" value="${esc(S.auth.vals?.email || '')}" required></label>
-          <label>Password<input class="field" id="f-pw" type="password" name="password" minlength="${mode === 'create' ? 10 : 1}" autocomplete="${mode === 'create' ? 'new-password' : 'current-password'}" ${mode === 'create' ? 'placeholder="At least 10 characters"' : ''} value="${esc(S.auth.vals?.pw || '')}" required></label>
+          <label>Password<span class="pw-box"><input class="field" id="f-pw" type="${S.auth.showPw ? 'text' : 'password'}" name="password" minlength="${mode === 'create' ? 10 : 1}" autocomplete="${mode === 'create' ? 'new-password' : 'current-password'}" ${mode === 'create' ? 'placeholder="At least 10 characters"' : ''} value="${esc(S.auth.vals?.pw || '')}" required><button type="button" class="btn btn-ghost" data-action="pw-toggle" aria-pressed="${!!S.auth.showPw}">${S.auth.showPw ? 'Hide' : 'Show'}</button></span></label>
           ${mode === 'create' ? '<label>Confirm password<input class="field" id="f-pw2" type="password" name="password2" autocomplete="new-password" value="' + esc(S.auth.vals?.pw2 || '') + '" required></label>' : ''}
           ${msg}
           <button class="btn btn-primary btn-block" type="submit" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Please wait…' : (mode === 'create' ? 'Create account' : 'Sign in')}</button>
@@ -551,9 +559,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <p class="sub" style="font-size:15px;color:var(--text-2);margin:0">Your programme, last week's numbers and this week's log in one place.</p>
       </div>
       ${form}
-      <div class="card" style="flex-direction:row;align-items:flex-start;margin-top:auto">
-        <span style="font-size:13px;line-height:1.45;color:var(--text-2)">Each account sees only its own programme and logs.</span>
-      </div>
+      <p class="sub" style="margin:auto 0 0;text-align:center">Each account sees only its own programme and logs.</p>
     </div>`;
   }
 
@@ -564,11 +570,12 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     return `<div class="sheet-backdrop" data-action="close-menu">
       <div class="sheet" role="dialog" aria-modal="true" aria-label="Menu" data-stop="1">
         <div class="topbar-row"><h2 class="display" style="font-size:22px">Menu</h2><button class="icon-btn" data-action="close-menu" aria-label="Close">${ICON.close}</button></div>
-        ${canSkip ? `<button class="btn btn-outline btn-block" data-action="skip-week">Move on to week ${S.week + 1} without finishing week ${S.week}</button>` : ''}
         ${b ? '<button class="btn btn-outline btn-block" data-action="go-edit">Edit this programme</button>' : ''}
         <button class="btn btn-outline btn-block" data-action="go-new">New programme…</button>
         <button class="btn btn-outline btn-block" data-action="export">Export my data (backup file)</button>
-        <button class="btn btn-outline btn-block" data-action="signout">${S.api.demo ? 'Reset demo data' : 'Sign out'}</button>
+        <hr>
+        ${canSkip ? `<button class="btn btn-outline btn-block" data-action="skip-week">Skip to week ${S.week + 1} (week ${S.week} unfinished)</button>` : ''}
+        <button class="btn btn-danger btn-block" data-action="signout">${S.api.demo ? 'Reset demo data' : 'Sign out'}</button>
       </div></div>`;
   }
   function tabBar(active) {
@@ -633,7 +640,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
             <b>${wkLabel}</b>
             <button class="icon-btn" data-action="week" data-d="1" aria-label="Next week" ${S.week >= maxWeek ? 'disabled' : ''}>${ICON.fwd}</button>
           </div>
-          ${editing ? '' : '<span class="sub">Current</span>'}
+
         </div>
       </header>
       <div class="content with-tabbar">${demoNote}
@@ -649,7 +656,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const b = S.data.block;
     if (!b) { S.view = 'home'; return viewHome(); }
     let maxW = 0; Object.values(S.logs).forEach((l) => { if (l.week > maxW && (l.weight !== null || l.reps !== null)) maxW = l.week; });
-    const weeks = Math.max(b.weeks, maxW);
+    const weeks = Math.max(1, maxW, Math.min(S.autoWeek, b.weeks));
     const sections = S.data.days.map((d) => {
       const items = dayExercises(d.id).map((ex) => {
         const per = [];
@@ -665,7 +672,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         const bars = per.map((p) => `<span class="bar ${p.w === S.autoWeek ? 'now' : ''}" style="height:${p.top !== null ? Math.round(12 + ((p.top - lo) / Math.max(1, hi - lo)) * 36) : 3}px" title="Week ${p.w}${p.top !== null ? ': ' + p.top + ' kg' : ''}"></span>`).join('');
         const open = S.progOpen === ex.id;
         const table = open ? `<div class="prog-table">${per.filter((p) => p.has).reverse().map((p) => `<div class="hist-row"><span class="wk">Wk ${p.w}</span><span class="kg">${p.top !== null ? esc(p.top) + ' kg' : '-'}</span><span class="reps">${esc(p.reps)}</span></div>`).join('') || '<p class="empty" style="margin:0">Nothing logged yet.</p>'}</div>` : '';
-        const summary = last ? `Best set ${esc(last.top)} kg in week ${last.w}${diff ? ` · <span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : ''}${esc(diff)} kg since week ${first.w}</span>` : ''}` : 'Nothing logged yet';
+        const summary = last ? `${esc(last.top)} kg · wk ${last.w}${diff ? ` · <span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : ''}${esc(diff)} kg</span>` : ''}` : 'Nothing logged yet';
         return `<div class="prog-card">
           <button class="prog-btn" data-action="prog-toggle" data-ex="${esc(ex.id)}" aria-expanded="${open}">
             <span class="grow"><b>${esc(ex.code ? ex.code + ' ' : '')}${esc(ex.name)}</b><span class="sub">${summary}</span></span>
@@ -676,7 +683,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     }).join('');
     return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">${esc(b.name)}</span><h1 class="display" style="font-size:22px">Progress</h1></div><button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button></div></header>
       <div class="content with-tabbar">
-        <p class="sub" style="margin:0">Bars show your heaviest set each week. Tap an exercise for every week's numbers.</p>
+        <p class="sub" style="margin:0">Bars show your heaviest set each week. Tap an exercise to see every week.</p>
         ${sections}
       </div>${tabBar('progress')}${menuSheet()}`;
   }
@@ -692,7 +699,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const curIdx = currentRowIdx(rows);
     const infos = {}; st.members.forEach((m) => { infos[m.id] = lastInfo(m); });
     const single = !st.superset;
-    const lastLabel = single && infos[st.members[0].id] ? 'LAST · ' + infos[st.members[0].id].label.toUpperCase() : 'LAST';
+    const lastLabel = 'LAST';
+    const lastNote = single && infos[st.members[0].id] ? ' "Last" is ' + (infos[st.members[0].id].label === 'Last block' ? 'from your last block.' : infos[st.members[0].id].label.replace('Wk', 'week') + '.') : '';
     const rowHtml = rows.map((row, i) => {
       const ex = row.ex, n = row.n;
       const k = logKey(ex.id, w, n);
@@ -705,13 +713,14 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       const pw = proposedWeight(ex, n, info);
       const lastTxt = last && (last.weight !== null || last.reps !== null) ? `${last.weight ?? '-'} × ${last.reps ?? '-'}` : '-';
       const roundHead = !single && (i === 0 || rows[i - 1].n !== n) ? `<div class="round-head">Round ${n}</div>` : '';
-      const link = !single && !row.lastInRound ? `<div class="straight">${ICON.down}<span>straight into ${esc(rows[i + 1]?.ex.code || 'next')}</span></div>` : '';
-      return `${roundHead}<div class="set ${log?.done ? 'done' : ''} ${i === curIdx ? 'current' : ''}">
+      const link = !single && !row.lastInRound ? `<div class="straight">${ICON.arrow}<span>straight into ${esc(rows[i + 1]?.ex.code || 'next')}</span></div>` : '';
+      const shortName = ex.name.length > 16 ? ex.name.slice(0, 15).trim() + '…' : ex.name;
+      return `${roundHead}<div class="set ${log?.done ? 'done' : ''} ${i === curIdx ? 'current' : ''} ${k === S.justLogged ? 'just' : ''}">
         <div class="set-main">
           <span class="set-n">${single ? n : esc(ex.code)}</span>
-          <span class="set-last">${esc(lastTxt)}</span>
-          <label><span class="sr-only">${esc(ex.name)} set ${n} weight in kg</span><input class="field" id="w-${esc(ex.id)}-${n}" data-input="weight" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="decimal" value="${esc(wVal)}" placeholder="${esc(pw ?? 'kg')}"></label>
-          <label><span class="sr-only">${esc(ex.name)} set ${n} reps</span><input class="field" id="r-${esc(ex.id)}-${n}" data-input="reps" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="numeric" value="${esc(rVal)}" placeholder="${esc(last?.reps ?? 'reps')}"></label>
+          <span class="set-last">${single ? '' : `<small>${esc(shortName)}</small>`}${esc(lastTxt)}</span>
+          <label class="unit-box"><span class="sr-only">${esc(ex.name)} set ${n} weight in kg</span><input class="field numf" id="w-${esc(ex.id)}-${n}" data-input="weight" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="decimal" value="${esc(wVal)}" placeholder="${esc(pw ?? '')}"><span class="unit" aria-hidden="true">kg</span></label>
+          <label class="unit-box"><span class="sr-only">${esc(ex.name)} set ${n} reps</span><input class="field numf" id="r-${esc(ex.id)}-${n}" data-input="reps" data-ex="${esc(ex.id)}" data-n="${n}" inputmode="numeric" value="${esc(rVal)}" placeholder="${esc(last?.reps ?? '')}"><span class="unit" aria-hidden="true">reps</span></label>
           <button class="icon-btn tick" data-action="log" data-ex="${esc(ex.id)}" data-n="${n}" aria-pressed="${!!log?.done}" aria-label="${log?.done ? 'Undo' : 'Log'} ${esc(ex.name)} set ${n}">${ICON.tick}</button>
         </div>
       </div>${link}`;
@@ -752,14 +761,14 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const titleBlock = single
       ? (() => { const ex = st.members[0]; const meta = [ex.sets + ' sets', (ex.reps || '-') + ' reps', ex.tempo ? 'tempo ' + ex.tempo : ''].filter(Boolean).join(' · ');
           return `<div style="display:flex;flex-direction:column;gap:4px"><span class="kicker">${esc(ex.code)}${ex.section ? ' · ' + esc(ex.section) : ''}</span><h1 class="display" style="font-size:28px">${esc(ex.name)}</h1><span class="ex-meta">${esc(meta)}</span></div>
-          ${ex.note ? `<details class="coach-note"><summary>Coach: ${esc(ex.note)}</summary></details>` : ''}`; })()
-      : `<div style="display:flex;flex-direction:column;gap:6px"><span class="kicker">Superset ${esc(st.letter)} · ${Math.max(...st.members.map((m) => m.sets))} rounds, rest after each round</span>
+          ${ex.note ? `<details class="coach-note"><summary><span class="cn-text">Coach: ${esc(ex.note)}</span><span class="cn-more">More</span></summary></details>` : ''}`; })()
+      : `<div style="display:flex;flex-direction:column;gap:6px"><span class="kicker">Superset ${esc(st.letter)} · ${Math.max(...st.members.map((m) => m.sets))} rounds</span>
           ${st.members.map((ex) => `<div class="ss-title"><span class="badge">${esc(ex.code)}</span><span><b>${esc(ex.name)}</b><span class="ex-meta">${esc([ex.sets + ' sets', (ex.reps || '-') + ' reps', ex.tempo ? 'tempo ' + ex.tempo : ''].filter(Boolean).join(' · '))}</span></span></div>`).join('')}
         </div>
-        ${st.members.some((m) => m.note) ? `<details class="coach-note"><summary>Coach: ${st.members.filter((m) => m.note).map((m) => esc(m.code) + ' ' + esc(m.note)).join(' · ')}</summary></details>` : ''}`;
+        ${st.members.some((m) => m.note) ? `<details class="coach-note"><summary><span class="cn-text">Coach: ${st.members.filter((m) => m.note).map((m) => esc(m.code) + ' ' + esc(m.note)).join(' · ')}</span><span class="cn-more">More</span></summary></details>` : ''}`;
     const timeEl = S.timerEdit
       ? `<input id="timer-input" class="timer-input" data-input="timer" inputmode="numeric" enterkeyhint="done" autocomplete="off" value="${esc(fmt(tv.secs))}" aria-label="Rest time. Type minutes and seconds, for example 2:30">`
-      : `<button class="time" data-action="timer-edit" data-t="time" aria-label="Rest time ${esc(tv.time)}. Tap to type a time">${tv.time}</button>`;
+      : `<button class="time" data-action="timer-edit" aria-label="Rest time ${esc(tv.time)}. Tap to type a time"><span data-t="time">${tv.time}</span>${ICON.pencil}</button>`;
     return `<header class="topbar">
         <div class="topbar-row">
           <button class="icon-btn" data-action="go-home" aria-label="Back to workouts">${ICON.back}</button>
@@ -776,18 +785,19 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         ${titleBlock}
         <div class="timer ${tv.go ? 'go' : ''}" id="timer">
           <div class="timer-main"><small data-t="label">${S.timerEdit ? 'TYPE A TIME' : tv.label}</small>${timeEl}</div>
-          <div style="display:flex;gap:6px">
+          <div class="timer-btns">
             <button class="btn" data-action="t-adj" data-d="-15" aria-label="Take 15 seconds off the rest">−15s</button>
             <button class="btn" data-action="t-adj" data-d="15" aria-label="Add 15 seconds to the rest">+15s</button>
-            <button class="btn light" data-action="t-main" data-t="main">${S.timer.state === 'running' ? 'Skip' : 'Start'}</button>
+            <button class="btn light" data-action="t-main" data-t="main">${S.timer.state === 'running' ? 'Skip' : (S.timer.state === 'go' ? 'Again' : 'Start')}</button>
           </div>
+          <div class="timer-bar" data-t="bar"></div>
         </div>
         <div class="card">
           <div class="sets-head"><span>${single ? 'SET' : ''}</span><span>${lastLabel}</span><span>KG</span><span>REPS</span><span></span></div>
           ${rowHtml}
           <button class="rest-sum" data-action="rest-toggle" aria-expanded="${!!S.restOpen}">${ICON.clock}<span>Rest ${restVals.map(fmt).join(' · ')}${changed ? ' (changed)' : ''}</span><span class="edit">${S.restOpen ? 'Done' : 'Edit'}</span></button>
           ${restEditor}
-          <span class="sub" style="font-size:12px">Grey italic numbers are suggestions from last time or your previous set. Tick with a box empty and it uses them.</span>
+          <span class="sub" style="font-size:12px">Dashed boxes show suggested numbers. Tick to log them as they are, or type over them.${lastNote}</span>
         </div>
         <div class="card" style="gap:4px">
           <h2 class="section-label" style="margin-bottom:4px">History this block</h2>
@@ -805,10 +815,10 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const day = S.data.days.find((d) => d.id === S.dayId);
     if (!day) { S.view = 'home'; return viewHome(); }
     const w = S.week;
-    let skipped = 0, ups = 0;
+    let skipped = 0, ups = 0, setsDone = 0, setsTotal = 0, volume = 0;
     const items = dayExercises(day.id).map((ex) => {
-      const c = doneSets(ex, w); skipped += ex.sets - c;
-      const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (l?.done) ls.push(l); }
+      const c = doneSets(ex, w); skipped += ex.sets - c; setsDone += c; setsTotal += ex.sets;
+      const ls = []; for (let n = 1; n <= ex.sets; n++) { const l = S.logs[logKey(ex.id, w, n)]; if (l?.done) { ls.push(l); volume += (Number(l.weight) || 0) * (Number(l.reps) || 0); } }
       const top = topWeight(ls);
       const info = lastInfo(ex);
       const prevLs = []; if (info) for (let n = 1; n <= info.sets; n++) { const l = info.src[logKey(info.id, info.week, n)]; if (l) prevLs.push(l); }
@@ -816,14 +826,21 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       let cmp = '';
       if (top !== null && prevTop !== null) {
         const d = Math.round((top - prevTop) * 100) / 100;
-        if (d > 0) { ups++; cmp = `<span class="up">Up ${esc(d)} kg</span>`; } else if (d < 0) cmp = `<span class="down">Down ${esc(-d)} kg</span>`; else cmp = '<span class="sub">Same weight as last time</span>';
+        if (d > 0) { ups++; cmp = `<span class="chip-up">+${esc(d)} kg</span>`; } else if (d < 0) cmp = `<span class="down">−${esc(-d)} kg</span>`; else cmp = '<span class="sub">Same</span>';
       }
       return `<div class="sum-row"><span class="badge">${esc(ex.code || '•')}</span><span class="ov-text"><b>${esc(ex.name)}</b><span>${c} of ${ex.sets} sets${top !== null ? ' · best ' + esc(top) + ' kg' : ''}</span></span><span class="sum-cmp">${cmp}</span></div>`;
     }).join('');
-    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">Week ${w} · ${esc(day.name)}</span><h1 class="display" style="font-size:24px">Workout summary</h1></div></div></header>
+    const vol = volume >= 1000 ? (Math.round(volume / 100) / 10) + 't' : Math.round(volume) + ' kg';
+    return `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">Week ${w} · ${esc(day.name)}</span><h1 class="display" style="font-size:24px">Workout done</h1></div></div></header>
       <div class="content">
-        ${skipped ? `<div class="msg err">${skipped} set${skipped === 1 ? ' is' : 's are'} not ticked. Go back if you did ${skipped === 1 ? 'it' : 'them'}, or leave as skipped.</div>` : `<div class="msg ok">Every set logged${ups ? `, and ${ups} exercise${ups === 1 ? '' : 's'} went up` : ''}.</div>`}
+        <div class="sum-hero">
+          <div class="sum-stat"><b>${setsDone}/${setsTotal}</b><span>Sets</span></div>
+          <div class="sum-stat"><b>${esc(vol)}</b><span>Volume lifted</span></div>
+          <div class="sum-stat"><b>${ups}</b><span>Lifts up</span></div>
+        </div>
+        ${skipped ? `<div class="msg warn">${skipped} set${skipped === 1 ? '' : 's'} left unticked. Tap "Back to workout" if you did ${skipped === 1 ? 'it' : 'them'}.</div>` : ''}
         <div class="card" style="gap:2px">${items}</div>
+        <p class="sign-off">Rep, repeat.</p>
       </div>
       <nav class="bottom-nav">
         <button class="btn btn-outline" style="flex:1" data-action="summary-back">Back to workout</button>
@@ -952,9 +969,9 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if (I.mode === 'choose') {
       return impHeader('Programme', 'New programme') + `<div class="content">
         <p class="sub" style="margin:0;font-size:15px">Choose how to set up your programme. You can change anything afterwards.</p>
-        <button class="choice" data-action="imp-mode" data-mode="new"><b>Build it yourself</b><span>Pick from popular exercises or type your own, then set sets, reps and rest.</span></button>
-        <button class="choice" data-action="imp-mode" data-mode="import"><b>Paste from AI</b><span>Convert your coach's programme with Claude or ChatGPT, then paste it in.</span></button>
-        <button class="choice" data-action="imp-mode" data-mode="csv"><b>Upload a spreadsheet</b><span>A CSV or Excel file with one row per exercise. There's a template to start from.</span></button>
+        <button class="choice" data-action="imp-mode" data-mode="new">${ICON.fwd}<b>Build it yourself</b><span>Pick from popular exercises or type your own, then set sets, reps and rest.</span></button>
+        <button class="choice" data-action="imp-mode" data-mode="import">${ICON.fwd}<b>Paste from AI</b><span>Convert your coach's programme with Claude or ChatGPT, then paste it in.</span></button>
+        <button class="choice" data-action="imp-mode" data-mode="csv">${ICON.fwd}<b>Upload a spreadsheet</b><span>A CSV or Excel file with one row per exercise. There's a template to start from.</span></button>
       </div>`;
     }
     if (I.mode === 'csv') {
@@ -1042,7 +1059,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
             <span style="display:flex;gap:4px">
               <button class="icon-btn" data-action="imp-up" data-j="${j}" aria-label="Move ${esc(e.name || 'exercise')} up" ${j === 0 ? 'disabled' : ''}>${ICON.up}</button>
               <button class="icon-btn" data-action="imp-down" data-j="${j}" aria-label="Move ${esc(e.name || 'exercise')} down" ${j === d.exercises.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
-              <button class="icon-btn" data-action="imp-del" data-j="${j}" aria-label="Remove ${esc(e.name || 'exercise')}">${ICON.trash}</button>
+              <button class="icon-btn danger" data-action="imp-del" data-j="${j}" aria-label="Remove ${esc(e.name || 'exercise')}">${ICON.trash}</button>
             </span>
           </div>
         </div>`;
@@ -1060,7 +1077,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <button class="btn" data-action="imp-add-day">+ Day</button></div>
       ${d ? `<div style="display:flex;gap:8px;align-items:flex-end">
         <label class="imp-full" style="flex:1;font-size:13px">Day name<input class="field" id="imp-dayname-${I.day}" data-input="imp-dayname" value="${esc(d.name)}"></label>
-        ${P.days.length > 1 ? '<button class="btn btn-outline" data-action="imp-del-day" style="height:44px">Delete day</button>' : ''}
+        ${P.days.length > 1 ? '<button class="btn btn-danger" data-action="imp-del-day" style="height:48px">Delete day</button>' : ''}
       </div>` : ''}
       ${exHtml}
       <button class="btn btn-outline btn-block" data-action="imp-add-ex">+ Add exercise</button>
@@ -1103,6 +1120,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     const rest = restAfter(st, row);
     delete S.drafts[k];
     const p = saveSet(ex, n, { weight, reps, rest_seconds: rest, done: true });
+    S.justLogged = k; setTimeout(() => { if (S.justLogged === k) S.justLogged = null; }, 500);
     if (rest > 0) startTimer(rest); else if (S.timer.state !== 'idle') stopTimer();
     render();
     await p; render();
@@ -1132,6 +1150,11 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     if ((a === 'close-ov' || a === 'close-menu') && ev.target.closest('[data-stop]') && el.classList.contains('sheet-backdrop')) return;
     const st = S.view === 'workout' ? currentStation() : null;
     switch (a) {
+      case 'pw-toggle': {
+        const f = document.querySelector('form[data-form]');
+        if (f) { const d = new FormData(f); S.auth.vals = { name: d.get('name') || '', email: d.get('email') || '', pw: d.get('password') || '', pw2: d.get('password2') || '' }; }
+        S.auth.showPw = !S.auth.showPw; render(); break;
+      }
       case 'auth-mode': S.auth.mode = el.dataset.mode; S.auth.msg = null; if (S.auth.vals) { S.auth.vals.pw = ''; S.auth.vals.pw2 = ''; } render(); break;
       case 'signout': S.menu = false; stopTimer(); await S.api.signOut(); if (S.api.demo) { await loadData(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
       case 'menu': S.menu = true; render(); break;
