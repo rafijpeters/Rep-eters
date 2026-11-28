@@ -30,6 +30,7 @@
     trash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
     pencil: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>',
     arrow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+    users: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>',
     close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     logo: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></svg>'
   };
@@ -163,6 +164,21 @@ My programme:
           }
         }
       },
+      // ---- sharing ----
+      async userId() { const s = chk(await sb.auth.getSession()).session; return s && s.user ? s.user.id : null; },
+      async userMeta() { const s = chk(await sb.auth.getSession()).session; return (s && s.user && s.user.user_metadata) || {}; },
+      async myProfile() {
+        const uid = await this.userId();
+        const { data, error } = await sb.from('profiles').select('*').eq('user_id', uid).maybeSingle();
+        if (error) { if (/does not exist|schema cache|PGRST20|42P01/i.test(String(error.message) + String(error.code))) return { missing: true }; throw error; }
+        return { profile: data };
+      },
+      async createProfile(username, display_name) { return chk(await sb.from('profiles').insert({ username, display_name }).select().single()); },
+      async findProfile(username) { return chk(await sb.from('profiles').select('*').eq('username', username).maybeSingle()); },
+      async profilesByIds(ids) { return ids.length ? chk(await sb.from('profiles').select('*').in('user_id', ids)) : []; },
+      async sendShare(to_user, name, programme) { chk(await sb.from('shares').insert({ to_user, name, programme })); },
+      async listShares() { const me = await this.userId(); return chk(await sb.from('shares').select('*').eq('to_user', me).order('created_at', { ascending: false })); },
+      async deleteShare(id) { chk(await sb.from('shares').delete().eq('id', id)); },
       async upsertLog(l) {
         return chk(await sb.from('set_logs').upsert(l, { onConflict: 'exercise_id,week,set_number' }).select().single());
       },
@@ -224,6 +240,39 @@ My programme:
         });
         save(db);
       },
+      // ---- sharing (demo: pretend friends, stored in this browser) ----
+      social() {
+        if (!db.social) {
+          const day = { name: "Sam's Push Day", exercises: [
+            { code: 'A', name: 'Barbell Bench Press', sets: 4, reps: '6-8', tempo: '', note: 'Pause on chest', section: '', rest_seconds: [150, 150, 150, 150] },
+            { code: 'B1', name: 'Incline DB Bench Press', sets: 3, reps: '8-10', tempo: '', note: '', section: '', rest_seconds: [0, 0, 0] },
+            { code: 'B2', name: 'Cable Fly', sets: 3, reps: '12-15', tempo: '', note: '', section: '', rest_seconds: [90, 90, 90] },
+            { code: 'C', name: 'Tricep Pushdown', sets: 3, reps: '12-15', tempo: '', note: '', section: '', rest_seconds: [60, 60, 60] }
+          ] };
+          db.social = {
+            profiles: [{ user_id: 'u-sam', username: 'sam', display_name: 'Sam' }, { user_id: 'u-alex', username: 'alex', display_name: 'Alex' }],
+            shares: [{ id: uid(), from_user: 'u-sam', to_user: 'u-me', name: "Sam's Push Day", programme: { kind: 'day', name: "Sam's Push Day", days: [day] }, created_at: new Date(Date.now() - 3600e3).toISOString() }]
+          };
+          save(db);
+        }
+        return db.social;
+      },
+      async userId() { return 'u-me'; },
+      async userMeta() { return { first_name: 'You' }; },
+      async myProfile() { return { profile: this.social().profiles.find((p) => p.user_id === 'u-me') || null }; },
+      async createProfile(username, display_name) {
+        const so = this.social();
+        if (so.profiles.some((p) => p.username === username)) throw new Error('duplicate key value violates unique constraint');
+        const p = { user_id: 'u-me', username, display_name }; so.profiles.push(p); save(db); return p;
+      },
+      async findProfile(username) { return this.social().profiles.find((p) => p.username === username) || null; },
+      async profilesByIds(ids) { return this.social().profiles.filter((p) => ids.includes(p.user_id)); },
+      async sendShare(to_user, name, programme) {
+        const so = this.social();
+        so.shares.push({ id: uid(), from_user: 'u-me', to_user, name, programme, created_at: new Date().toISOString() }); save(db);
+      },
+      async listShares() { return JSON.parse(JSON.stringify(this.social().shares.filter((s) => s.to_user === 'u-me'))); },
+      async deleteShare(id) { const so = this.social(); so.shares = so.shares.filter((s) => s.id !== id); save(db); },
       async upsertLog(l) {
         let row = db.set_logs.find((x) => x.exercise_id === l.exercise_id && x.week === l.week && x.set_number === l.set_number);
         if (row) Object.assign(row, l, { logged_at: new Date().toISOString() });
@@ -492,6 +541,8 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       case 'progress': html = viewProgress(); break;
       case 'workout': html = viewWorkout(); break;
       case 'summary': html = viewSummary(); break;
+      case 'shared': html = viewShared(); break;
+      case 'share': html = viewShareSend(); break;
       case 'import': html = viewImport(); break;
     }
     if (S.toast) html += '<div class="toast" role="status">' + esc(S.toast) + '</div>';
@@ -572,6 +623,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         <div class="topbar-row"><h2 class="display" style="font-size:22px">Menu</h2><button class="icon-btn" data-action="close-menu" aria-label="Close">${ICON.close}</button></div>
         ${b ? '<button class="btn btn-outline btn-block" data-action="go-edit">Edit this programme</button>' : ''}
         <button class="btn btn-outline btn-block" data-action="go-new">New programme…</button>
+        ${b && S.social && S.social.enabled ? '<button class="btn btn-outline btn-block" data-action="go-share">Send a workout to a friend</button>' : ''}
         <button class="btn btn-outline btn-block" data-action="export">Export my data (backup file)</button>
         <hr>
         ${canSkip ? `<button class="btn btn-outline btn-block" data-action="skip-week">Skip to week ${S.week + 1} (week ${S.week} unfinished)</button>` : ''}
@@ -579,9 +631,12 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       </div></div>`;
   }
   function tabBar(active) {
-    return `<nav class="tabbar" aria-label="Sections">
+    const sharing = S.social && S.social.enabled;
+    const unread = sharing ? (S.social.shares || []).length : 0;
+    return `<nav class="tabbar" aria-label="Sections" style="grid-template-columns:repeat(${sharing ? 3 : 2},1fr)">
       <button class="tab ${active === 'home' ? 'on' : ''}" data-action="tab-home" aria-current="${active === 'home' ? 'page' : 'false'}">${ICON.list}<span>Workouts</span></button>
       <button class="tab ${active === 'progress' ? 'on' : ''}" data-action="tab-progress" aria-current="${active === 'progress' ? 'page' : 'false'}">${ICON.chart}<span>Progress</span></button>
+      ${sharing ? `<button class="tab ${active === 'shared' ? 'on' : ''}" data-action="tab-shared" aria-current="${active === 'shared' ? 'page' : 'false'}"><span class="tab-icon">${ICON.users}${unread ? `<span class="tab-badge">${unread}</span>` : ''}</span><span>Shared${unread ? `<span class="sr-only">, ${unread} new</span>` : ''}</span></button>` : ''}
     </nav>`;
   }
 
@@ -848,6 +903,101 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
       </nav>`;
   }
 
+  // ---------- sharing: usernames, send a workout, Shared inbox ----------
+  async function loadSocial() {
+    try {
+      S.uid = await S.api.userId();
+      const r = await S.api.myProfile();
+      if (r.missing) { S.social = { enabled: false }; return; }
+      S.social = { enabled: true, profile: r.profile, shares: [], people: {}, msg: null, busy: false };
+      if (!r.profile) { const meta = await S.api.userMeta(); S.social.suggestName = String(meta.first_name || '').trim(); }
+      await refreshShares();
+    } catch (e) { S.social = { enabled: false }; }
+  }
+  async function refreshShares() {
+    const so = S.social; if (!so || !so.enabled) return;
+    so.shares = await S.api.listShares();
+    const ids = [...new Set(so.shares.map((s) => s.from_user))];
+    const ps = await S.api.profilesByIds(ids); so.people = {}; ps.forEach((p) => { so.people[p.user_id] = p; });
+  }
+  const cleanUsername = (v) => String(v || '').trim().toLowerCase().replace(/^@/, '');
+  function timeAgo(iso) {
+    const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+    const h = Math.round(m / 60); if (h < 24) return h + ' h ago';
+    const d = Math.round(h / 24); return d === 1 ? 'yesterday' : d + ' days ago';
+  }
+  // A shareable copy without database ids.
+  function shareableDay(d) { return { name: d.name, exercises: d.exercises.map((e) => ({ code: e.code, name: e.name, sets: e.sets, reps: e.reps, tempo: e.tempo, note: e.note, section: e.section || '', rest_seconds: e.rest_seconds.slice() })) }; }
+
+  function viewUsernameSetup() {
+    const so = S.social;
+    const msg = so.msg ? `<div class="msg ${so.msg.type}" role="alert">${esc(so.msg.text)}</div>` : '';
+    return `<div class="card">
+        <b style="font-size:18px">Choose a username</b>
+        <span class="sub" style="font-size:14px">Friends use it to send you workouts. Lowercase letters, numbers and _ only, 3 to 20 characters.</span>
+        <div class="form">
+          <label>Username<input class="field" id="sh-username" autocapitalize="none" autocomplete="username" spellcheck="false" placeholder="e.g. rafi" value="${esc(so.draftName || '')}"></label>
+          <label>Name friends see<input class="field" id="sh-display" autocomplete="given-name" value="${esc(so.draftDisplay ?? so.suggestName ?? '')}"></label>
+        </div>
+        ${msg}
+        <button class="btn btn-primary btn-block" data-action="sh-save-username" ${so.busy ? 'disabled' : ''}>${so.busy ? 'Saving…' : 'Save username'}</button>
+      </div>`;
+  }
+
+  function viewShared() {
+    const so = S.social;
+    if (!so || !so.enabled) { S.view = 'home'; return viewHome(); }
+    const header = `<header class="topbar"><div class="topbar-row"><div><span class="eyebrow">${so.profile ? '@' + esc(so.profile.username) : 'Sharing'}</span><h1 class="display" style="font-size:22px">Shared</h1></div><button class="icon-btn" data-action="menu" aria-label="Menu">${ICON.more}</button></div></header>`;
+    if (!so.profile) return header + `<div class="content with-tabbar">${viewUsernameSetup()}</div>${tabBar('shared')}${menuSheet()}`;
+    const msg = so.msg ? `<div class="msg ${so.msg.type}" role="alert">${esc(so.msg.text)}</div>` : '';
+    const inbox = so.shares.length ? so.shares.map((s) => {
+      const from = so.people[s.from_user];
+      const p = s.programme || {};
+      const days = (p.days || []).length, exs = (p.days || []).reduce((t, d) => t + (d.exercises || []).length, 0);
+      const what = p.kind === 'day' ? `Workout · ${exs} exercises` : `Programme · ${days} day${days === 1 ? '' : 's'}, ${exs} exercises`;
+      return `<div class="card share-card">
+          <div class="share-from"><span class="avatar">${esc(((from && (from.display_name || from.username)) || '?').slice(0, 1).toUpperCase())}</span>
+            <span class="ov-text"><b>${esc(s.name)}</b><span>From ${from ? '@' + esc(from.username) : 'a friend'} · ${esc(timeAgo(s.created_at))}</span></span></div>
+          <span class="sub" style="font-size:14px">${esc(what)}</span>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-outline" style="flex:1" data-action="sh-delete" data-id="${esc(s.id)}">Delete</button>
+            <button class="btn btn-primary" style="flex:2" data-action="sh-add" data-id="${esc(s.id)}">${p.kind === 'day' && S.data.block ? 'Add to my programme' : 'Use this programme'}</button>
+          </div>
+        </div>`;
+    }).join('') : `<div class="card"><b style="font-size:16px">Nothing shared with you yet</b><span class="sub" style="font-size:14px">When a friend sends you a workout, it appears here. Tell them your username: <b>@${esc(so.profile.username)}</b></span></div>`;
+    return header + `<div class="content with-tabbar">
+        ${msg}
+        ${S.data.block ? '<button class="btn btn-primary btn-block" data-action="go-share">Send a workout to a friend</button>' : ''}
+        <h2 class="section-label">Sent to you</h2>
+        ${inbox}
+      </div>${tabBar('shared')}${menuSheet()}`;
+  }
+
+  function viewShareSend() {
+    const so = S.social, b = S.data.block;
+    if (!so || !so.enabled || !b) { S.view = 'home'; return viewHome(); }
+    const sh = S.share;
+    const msg = sh.msg ? `<div class="msg ${sh.msg.type}" role="alert">${esc(sh.msg.text)}</div>` : '';
+    const opts = [{ v: 'all', label: 'Whole programme', sub: `${b.name} · ${S.data.days.length} days` }].concat(S.data.days.map((d) => ({ v: d.id, label: d.name, sub: `${dayExercises(d.id).length} exercises` })));
+    return `<header class="topbar"><div class="topbar-row">
+        <button class="icon-btn" data-action="tab-shared" aria-label="Back">${ICON.back}</button>
+        <div style="flex:1;min-width:0"><span class="eyebrow">Sharing</span><h1 class="display" style="font-size:22px">Send a workout</h1></div>
+      </div></header>
+      <div class="content">
+        <h2 class="section-label">What to send</h2>
+        <div class="pick-list" role="radiogroup" aria-label="What to send">
+          ${opts.map((o) => `<button class="pick ${sh.what === o.v ? 'on' : ''}" role="radio" aria-checked="${sh.what === o.v}" data-action="sh-pick" data-v="${esc(o.v)}"><span class="ov-text"><b>${esc(o.label)}</b><span>${esc(o.sub)}</span></span><span class="radio" aria-hidden="true"></span></button>`).join('')}
+        </div>
+        <div class="form">
+          <label>Friend's username<input class="field" id="sh-to" autocapitalize="none" spellcheck="false" placeholder="e.g. sam" value="${esc(sh.to || '')}"></label>
+        </div>
+        ${msg}
+        <button class="btn btn-primary btn-block" data-action="sh-send" ${sh.busy ? 'disabled' : ''}>${sh.busy ? 'Sending…' : 'Send'}</button>
+        <p class="sub" style="margin:0">They get a copy to add to their own programme. They don't see your weights or history.</p>
+      </div>`;
+  }
+
   // ---------- programme flows: menu, build/edit, AI text, CSV/Excel ----------
   function newImp(mode) { return { mode, text: '', parsed: null, day: 0, weeks: 12, busy: false, msg: null, confirm: null, removedDays: [], removedEx: [] }; }
   function nextCode(exs) {
@@ -1065,7 +1215,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         </div>`;
     }).join('') : '';
     return header + `<div class="content">
-      ${intro}
+      ${I.fromShare && I.msg && I.msg.type === 'ok' ? `<div class="msg ok">${esc(I.msg.text)}</div>` : intro}
       ${P.warnings && P.warnings.length ? `<div class="msg err">${P.warnings.map(esc).join('<br>')}</div>` : ''}
       <div class="form">
         <div style="display:grid;grid-template-columns:3fr 1fr;gap:8px">
@@ -1156,7 +1306,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         S.auth.showPw = !S.auth.showPw; render(); break;
       }
       case 'auth-mode': S.auth.mode = el.dataset.mode; S.auth.msg = null; if (S.auth.vals) { S.auth.vals.pw = ''; S.auth.vals.pw2 = ''; } render(); break;
-      case 'signout': S.menu = false; stopTimer(); await S.api.signOut(); if (S.api.demo) { await loadData(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
+      case 'signout': S.menu = false; stopTimer(); S.social = null; await S.api.signOut(); if (S.api.demo) { await loadData(); await loadSocial(); S.view = 'home'; } else { S.view = 'auth'; } render(); break;
       case 'menu': S.menu = true; render(); break;
       case 'close-menu': S.menu = false; render(); break;
       case 'tab-home': S.view = 'home'; S.menu = false; render(); window.scrollTo(0, 0); break;
@@ -1236,6 +1386,69 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
         const p = parseProgramme(S.imp.text);
         if (!p.days.length || !p.days.some((d) => d.exercises.length)) { S.imp.msg = { type: 'err', text: 'No exercises found. Each exercise line needs: code | name | sets | reps.' }; render(); break; }
         S.imp.parsed = p; S.imp.day = 0; S.imp.msg = null; render(); window.scrollTo(0, 0); break;
+      }
+      case 'tab-shared':
+        S.view = 'shared'; S.menu = false; if (S.social) S.social.msg = null; render(); window.scrollTo(0, 0);
+        try { await refreshShares(); render(); } catch (e) { /* keep what we have */ }
+        break;
+      case 'sh-save-username': {
+        const so = S.social;
+        const name = cleanUsername(document.getElementById('sh-username')?.value);
+        const disp = String(document.getElementById('sh-display')?.value || '').trim();
+        so.draftName = name; so.draftDisplay = disp;
+        if (!/^[a-z0-9_]{3,20}$/.test(name)) { so.msg = { type: 'err', text: 'Use 3 to 20 lowercase letters, numbers or _.' }; render(); break; }
+        so.busy = true; so.msg = null; render();
+        try { so.profile = await S.api.createProfile(name, disp); so.msg = { type: 'ok', text: 'Username saved. Friends can now send you workouts at @' + name + '.' }; }
+        catch (e) { so.msg = { type: 'err', text: /duplicate|23505|unique/i.test(String(e.message || e.code)) ? 'That username is taken. Try another.' : friendlyError(e) }; }
+        so.busy = false; render(); break;
+      }
+      case 'go-share':
+        S.menu = false;
+        if (!S.social || !S.social.enabled) { toast('Sharing is not set up yet. Run supabase/social.sql (see README).'); break; }
+        if (!S.social.profile) { S.view = 'shared'; render(); toast('Choose a username first'); break; }
+        S.share = { what: S.dayId && S.view === 'workout' ? S.dayId : 'all', to: '', msg: null, busy: false };
+        S.view = 'share'; render(); window.scrollTo(0, 0); break;
+      case 'sh-pick': S.share.what = el.dataset.v; S.share.to = document.getElementById('sh-to')?.value || S.share.to; render(); break;
+      case 'sh-send': {
+        const sh = S.share;
+        sh.to = cleanUsername(document.getElementById('sh-to')?.value);
+        if (!sh.to) { sh.msg = { type: 'err', text: "Type your friend's username." }; render(); break; }
+        if (S.social.profile && sh.to === S.social.profile.username) { sh.msg = { type: 'err', text: "That's your own username." }; render(); break; }
+        sh.busy = true; sh.msg = null; render();
+        try {
+          const friend = await S.api.findProfile(sh.to);
+          if (!friend) { sh.msg = { type: 'err', text: `No one has the username @${sh.to}. Check the spelling with your friend.` }; }
+          else {
+            const draft = draftFromData();
+            let payload, name;
+            if (sh.what === 'all') { name = draft.name; payload = { kind: 'programme', name, days: draft.days.map(shareableDay) }; }
+            else { const d = draft.days.find((x) => x.id === sh.what); name = d.name; payload = { kind: 'day', name, days: [shareableDay(d)] }; }
+            await S.api.sendShare(friend.user_id, name, payload);
+            S.view = 'shared'; render(); toast(`Sent to @${friend.username}`);
+          }
+        } catch (e) { sh.msg = { type: 'err', text: 'Not sent. ' + friendlyError(e) }; }
+        sh.busy = false; render(); break;
+      }
+      case 'sh-delete': {
+        try { await S.api.deleteShare(el.dataset.id); await refreshShares(); render(); toast('Deleted'); }
+        catch (e) { toast('Not deleted. ' + friendlyError(e)); }
+        break;
+      }
+      case 'sh-add': {
+        const s = S.social.shares.find((x) => x.id === el.dataset.id); if (!s) break;
+        const p = s.programme || {};
+        const days = (p.days || []).map((d) => ({ name: d.name, exercises: (d.exercises || []).map((e) => ({ code: e.code || '', name: e.name || '', sets: Number(e.sets) || 3, reps: e.reps || '', tempo: e.tempo || '', note: e.note || '', section: e.section || '', rest_seconds: Array.isArray(e.rest_seconds) && e.rest_seconds.length ? e.rest_seconds.slice() : parseRestList('', Number(e.sets) || 3) })) }));
+        if (p.kind === 'day' && S.data.block) {
+          // Add the shared day to the current programme, then review in the editor.
+          S.imp = newImp('edit'); S.imp.parsed = draftFromData(); S.imp.weeks = S.data.block.weeks;
+          days.forEach((d) => S.imp.parsed.days.push(d));
+          S.imp.day = S.imp.parsed.days.length - 1;
+          S.imp.msg = { type: 'ok', text: `Added "${s.name}" as a new day. Check it, then Save changes.` };
+        } else {
+          S.imp = newImp('import'); S.imp.parsed = { name: p.name || s.name, warnings: [], days }; S.imp.day = 0;
+        }
+        S.imp.fromShare = s.id;
+        S.view = 'import'; render(); window.scrollTo(0, 0); break;
       }
       case 'imp-mode': {
         const m = el.dataset.mode; S.imp = newImp(m);
@@ -1324,9 +1537,11 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
     try {
       if (I.mode === 'edit') {
         await S.api.saveEdits(S.data.block.id, { name: String(P.name || '').trim() || S.data.block.name, weeks, days }, I.removedDays, I.removedEx);
+        if (I.fromShare) { try { await S.api.deleteShare(I.fromShare); await refreshShares(); } catch (e) { /* leave it in the inbox */ } }
         await loadData(); S.view = 'home'; render(); window.scrollTo(0, 0); toast('Programme updated');
       } else {
         await S.api.saveBlock({ name: String(P.name || '').trim() || 'Programme from ' + todayISO(), start_date: todayISO(), weeks, days });
+        if (I.fromShare) { try { await S.api.deleteShare(I.fromShare); await refreshShares(); } catch (e) { /* leave it in the inbox */ } }
         await loadData(); S.view = 'home'; render(); window.scrollTo(0, 0); toast('Programme saved');
       }
     } catch (e) { I.msg = { type: 'err', text: 'Not saved. ' + friendlyError(e) }; I.confirm = null; render(); }
@@ -1399,7 +1614,7 @@ B1 | Chest-supported row | 4 | 8-10 | | |`);
 
   async function afterLogin() {
     S.view = 'loading'; render();
-    try { await loadData(); S.view = 'home'; }
+    try { await loadData(); await loadSocial(); S.view = 'home'; }
     catch (e) { S.view = 'auth'; S.auth.msg = { type: 'err', text: 'Signed in, but loading failed: ' + (e.message || 'error') }; }
   }
 

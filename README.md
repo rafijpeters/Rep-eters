@@ -103,6 +103,15 @@ Fields: `code | name | sets | reps | tempo | rest | note`. Exercises that share 
 
 ---
 
+## Sharing workouts with friends
+
+One-time setup: in Supabase, open **SQL Editor → New query**, paste all of `supabase/social.sql`, and click **Run**. Until then the app works as before, without the Shared tab.
+
+- **Shared tab:** choose a username the first time. Friends send workouts to that username.
+- **Send:** Shared tab (or Menu) → **Send a workout to a friend** → pick the whole programme or one day → type their username → **Send**.
+- **Receive:** a sent workout appears under **Sent to you**. **Add to my programme** adds a single day to your current programme; a whole programme opens as a new programme to review and save.
+- Friends only ever get a copy of the exercises, sets, reps and rest. They never see your weights, logs or history.
+
 ## How weeks work
 
 Weeks follow your sessions, not the calendar. A week moves on only when every workout in it has been started, so if you miss a week you repeat it. To move on anyway, use Menu → Move on to the next week.
@@ -118,5 +127,6 @@ Home → **Export my data** downloads everything as a JSON file. Doing this once
 | `index.html`, `styles.css`, `app.js` | The app (no build step) |
 | `config.js` | Your Supabase URL and anon key |
 | `supabase/schema.sql` | Database tables and privacy rules |
+| `supabase/social.sql` | Usernames and shared workouts (run once to turn on sharing) |
 | `.github/workflows/keepalive.yml` | Daily ping so the free database doesn't pause |
 | `sw.js`, `manifest.webmanifest`, `icon*` | Home-screen app support |
